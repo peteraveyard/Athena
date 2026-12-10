@@ -43,6 +43,13 @@ header #save-project-status{min-width:0;overflow-wrap:anywhere;color:#d5ddf0;fon
 .location-row{display:flex;gap:8px;margin-bottom:14px}
 .location-row input{min-width:0}
 .location-row button{min-width:44px;font-weight:700}
+@media(min-width:801px){
+  .workspace-sidebar{display:grid;grid-template-rows:minmax(0,3fr) minmax(0,2fr);height:calc(100dvh - 76px);min-height:480px;position:sticky;top:0}
+  .workspace-sidebar #diagnostic{display:flex;flex-direction:column;overflow:auto}
+  .workspace-sidebar #diagnostic .transcript{flex:1 1 auto;min-height:0;max-height:none}
+  .workspace-sidebar #diagnostic form{flex-shrink:0}
+  .workspace-sidebar .overview{min-height:0;overflow:auto}
+}
 </style>
 </head>
 <body>
