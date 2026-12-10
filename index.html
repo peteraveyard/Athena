@@ -209,6 +209,7 @@ function renderOverview() {
   const viewport = document.getElementById('overview-viewport');
   if (!source?.clientWidth || !viewport.clientWidth) return;
   const copy = source.cloneNode(true);
+  copy.removeAttribute('id');
   for (const element of copy.querySelectorAll('[id]')) element.removeAttribute('id');
   const scale = Math.min(viewport.clientWidth / source.clientWidth, 150 / source.offsetHeight);
   copy.style.width = source.clientWidth + 'px';
