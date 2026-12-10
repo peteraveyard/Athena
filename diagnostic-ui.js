@@ -10,7 +10,6 @@ const rootFields = {
 };
 
 const byId = id => document.getElementById(id);
-const panel = byId('diagnostic');
 const promptForm = byId('diagnostic-prompt');
 const promptField = byId('diagnostic-message');
 const accessField = byId('diagnostic-code');
@@ -170,6 +169,12 @@ promptForm.addEventListener('submit', async event => {
   if (requesting) return;
   const message = promptField.value.trim();
   if (!message) return;
+  if (!accessField.value) {
+    banner.textContent = 'Enter your AI access code in Project settings.';
+    byId('open-settings').click();
+    accessField.focus();
+    return;
+  }
   const draft = {
     ...diagnosticState,
     root: rootForm.hidden ? null : currentRoot(),
@@ -233,10 +238,5 @@ byId('view-original-model').addEventListener('click', () => {
   byId('canvas-project').textContent = 'Obsidian Athena';
   byId('view-original-model').hidden = true;
   render();
-});
-byId('open-diagnostic').addEventListener('click', () => {
-  panel.hidden = !panel.hidden;
-  byId('open-diagnostic').setAttribute('aria-expanded', String(!panel.hidden));
-  if (!panel.hidden) promptField.focus();
 });
 renderDiagnostic();

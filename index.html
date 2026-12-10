@@ -33,25 +33,33 @@
 .diagnostic-results form{min-width:0}
 .diagnostic-results textarea{resize:vertical}
 @media(min-width:801px){.shell{grid-template-columns:minmax(235px,300px) minmax(0,1fr)}}
+header #open-settings{margin-left:8px;background:#263552;border-color:#647492;color:#fff}
+.workspace-sidebar{display:flex;flex-direction:column;gap:20px}
+.workspace-sidebar #diagnostic,.overview{padding:14px;border:1px solid #53617c;border-radius:10px}
+.overview h2{font-size:16px;margin:0 0 12px}
+.overview-viewport{position:relative;overflow:hidden;min-height:48px;border-radius:6px;background:#fafbfe}
+.overview-viewport .canvas{position:absolute;top:0;left:0;transform-origin:top left;margin:0}
+.location-row{display:flex;gap:8px;margin-bottom:14px}
+.location-row input{min-width:0}
+.location-row button{min-width:44px;font-weight:700}
 </style>
 </head>
 <body>
-<header><span class="mark" aria-hidden="true">◆</span><strong>Obsidian Athena</strong><span>Project workspace</span></header>
+<header><span class="mark" aria-hidden="true">◆</span><strong>Obsidian Athena</strong><nav aria-label="Main menu"><button id="open-settings" type="button" aria-haspopup="dialog">Project</button></nav></header>
 <div class="shell">
 <aside class="workspace-sidebar">
-<nav class="workspace-navigation" aria-label="Workspace">
-<a href="#model" aria-current="page">Capability Model</a>
-<button id="open-settings" type="button" hidden>Settings</button>
-</nav>
 <section id="diagnostic" aria-labelledby="diagnostic-heading">
 <h2 id="diagnostic-heading">Ask Athena</h2>
 <div id="diagnostic-transcript" class="transcript" role="log"></div>
 <form id="diagnostic-prompt">
 <label>Your message<textarea id="diagnostic-message" rows="3" maxlength="4000" required placeholder="Describe the business you want to model."></textarea></label>
-<label>AI access code<input id="diagnostic-code" type="password" maxlength="256" required></label>
 <button class="primary" id="diagnostic-send">Send to Athena</button>
 </form>
 <p id="diagnostic-status" role="status"></p>
+</section>
+<section class="overview" aria-labelledby="overview-heading">
+<h2 id="overview-heading">Modelling overview</h2>
+<div id="overview-viewport" class="overview-viewport" aria-hidden="true" inert></div>
 </section>
 </aside>
 <main id="model">
@@ -60,7 +68,7 @@
 <form class="panel diagnostic" id="diagnostic-model" hidden></form>
 </div>
 <section class="panel" aria-labelledby="heading">
-<div class="toolbar"><div><h1 id="heading">Capability Model</h1><p id="canvas-project">Obsidian Athena</p></div><div class="diagnostic-actions"><button id="view-original-model" hidden>View Athena sample</button><button id="view-diagnostic-model" hidden>View approved model</button><button id="open-diagnostic" aria-controls="diagnostic" aria-expanded="true">Ask Athena</button><button class="primary" id="add">Add capability</button></div></div>
+<div class="toolbar"><div><h1 id="heading">Capability Model</h1><p id="canvas-project">Obsidian Athena</p></div><div class="diagnostic-actions"><button id="view-original-model" hidden>View Athena sample</button><button id="view-diagnostic-model" hidden>View approved model</button><button class="primary" id="add">Add capability</button></div></div>
 <div class="model-layout">
 <div class="canvas">
 <div class="root" id="canvas-root">Obsidian Athena</div>
@@ -144,8 +152,25 @@ function render() {
     if (index === editingIndex) selectedCard = card;
   });
   unplaced.hidden = unplacedCards.childElementCount === 0;
+  renderOverview();
   status.textContent = modelAvailable ? 'Changes are saved in this browser.' : 'The saved model could not be read. Editing is unavailable.';
 }
+function renderOverview() {
+  const source = document.querySelector('main .canvas');
+  const viewport = document.getElementById('overview-viewport');
+  if (!source.clientWidth || !viewport.clientWidth) return;
+  const copy = source.cloneNode(true);
+  for (const element of copy.querySelectorAll('[id]')) element.removeAttribute('id');
+  const scale = Math.min(viewport.clientWidth / source.clientWidth, 150 / source.offsetHeight);
+  copy.style.width = source.clientWidth + 'px';
+  copy.style.left = (viewport.clientWidth - source.clientWidth * scale) / 2 + 'px';
+  copy.style.transform = 'scale(' + scale + ')';
+  viewport.style.height = source.offsetHeight * scale + 'px';
+  viewport.replaceChildren(copy);
+}
+
+new ResizeObserver(renderOverview).observe(document.querySelector('main .canvas'));
+
 function openEditor(index, card = null) {
   if (!modelAvailable) return;
   selectedCard?.setAttribute('aria-pressed', 'false');
@@ -211,28 +236,19 @@ render();
 </script>
 <dialog id="settings" aria-labelledby="settings-heading">
 <h2 id="settings-heading">Project storage</h2>
-<label>Current project<select id="project-list"></select></label>
-<div class="storage-actions"><button id="new-project" type="button">New project</button></div>
+<form id="project-settings-form">
+<label>AI access code<input id="diagnostic-code" type="password" maxlength="256" autocomplete="off"></label>
 <label>Project name<input id="project-name" maxlength="120" required></label>
-<p id="storage-location"></p>
-<div class="storage-actions">
-<button id="save-project-name" type="button">Save name</button>
-<button id="choose-folder" type="button">Choose Google Drive folder</button>
-<button id="open-drive-project" type="button">Open project from Drive</button>
-<button id="retry-drive" type="button" hidden>Reconnect and sync</button>
+<label for="storage-location">Project location</label>
+<div class="location-row">
+<button id="choose-folder" type="button" aria-label="Browse for project folder" title="Browse for project folder">…</button>
+<input id="storage-location" readonly aria-label="Project location">
 </div>
-<details id="drive-setup">
-<summary>Google Drive connection setup</summary>
-<label>Google OAuth web client ID<input id="google-client-id" autocomplete="off"></label>
-<label>Google Picker API key<input id="google-api-key" autocomplete="off"></label>
-<label>Google Cloud project number<input id="google-app-id" inputmode="numeric" autocomplete="off"></label>
-<button id="save-drive-config" type="button">Save Google configuration</button>
-</details>
 <p id="storage-message" role="status"></p>
-<form method="dialog" class="actions"><button>Close</button></form>
+<div class="actions"><button id="close-settings" type="button">Close</button><button class="primary" type="submit">Save</button></div>
+</form>
 </dialog>
 <script src="diagnostic-ui.js"></script>
-<script src="drive-storage.js"></script>
 <script src="project-storage.js"></script>
 </body>
 </html>
