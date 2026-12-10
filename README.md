@@ -8,6 +8,6 @@ Open `index.html` in a desktop browser, or serve the directory locally:
 python3 -m http.server 8000
 ```
 
-Then go to <http://localhost:8000>. Select a capability card to edit its name and description, or use **Add capability** to create one.
+Then go to <http://localhost:8000>. Select a capability card to edit its name and description beside the canvas. Use **Add capability** to create a capability without assigning a parent.
 
 Changes are stored in the browser for the address you use. Use the same browser profile and address to reopen your model.
