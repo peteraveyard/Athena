@@ -38,3 +38,7 @@ project JSON.
 Use **Save** in the top menu to verify the current project file and write the
 Root Definition, approval state, and CATWOE fields to `root-definition.md` in
 the same folder.
+
+To create a separate project, open **Project → New**, enter a name, choose an
+empty folder, and click **Save**. Closing the settings before saving discards
+the new project form.

@@ -140,6 +140,7 @@ rootForm.addEventListener('submit', event => {
 function showDiagnosticModel() {
   closeEditor();
   showingDiagnosticModel = true;
+  if (window.athenaProjects) window.athenaProjects.useApprovedCanvas();
   capabilities = diagnosticState.approved;
   modelAvailable = true;
   addButton.disabled = false;

@@ -16,6 +16,9 @@ let workspace = { active: imported.id, projects: { [imported.id]: imported } };
 let folderHandle;
 let queue = Promise.resolve();
 let choosing = false;
+let creating = false;
+let newProjectDraft;
+let showingManualModel = false;
 let folderDb;
 
 try {
@@ -36,8 +39,10 @@ function putProject(project, active = workspace.active) {
   workspace = next;
 }
 
-function documentFor({ id, name, diagnostic, revision }) {
-  return { format: 'obsidian-athena-project', version: 1, id, name, revision, diagnostic };
+function documentFor({ id, name, diagnostic, revision, manualCapabilities }) {
+  const record = { format: 'obsidian-athena-project', version: 1, id, name, revision, diagnostic };
+  if (manualCapabilities !== undefined) record.manualCapabilities = manualCapabilities;
+  return record;
 }
 
 function validateDocument(value) {
@@ -52,7 +57,9 @@ function validateDocument(value) {
       typeof diagnostic.rootApproved !== 'boolean' ||
       (diagnostic.root !== null && typeof diagnostic.root?.definition !== 'string') ||
       (diagnostic.rootApproved && !diagnostic.root?.definition) ||
-      !capabilityList(diagnostic.draft) || !capabilityList(diagnostic.approved)) {
+      !capabilityList(diagnostic.draft) || !capabilityList(diagnostic.approved) ||
+      (value.manualCapabilities !== undefined &&
+        (!Array.isArray(value.manualCapabilities) || !capabilityList(value.manualCapabilities)))) {
     throw new Error('The selected folder contains an unreadable Athena project file.');
   }
   return value;
@@ -145,8 +152,8 @@ async function writeRootDefinition(handle, project) {
 
 function renderLocation() {
   const { folder, revision } = activeProject();
-  locationLabel.value = folder?.name ?? '';
-  locationLabel.placeholder = 'This browser';
+  locationLabel.value = newProjectDraft ? newProjectDraft.handle?.name ?? '' : folder?.name ?? '';
+  locationLabel.placeholder = newProjectDraft ? '' : 'This browser';
   syncLabel.hidden = !folder;
   if (folder) {
     syncLabel.textContent = folder.syncedRevision === revision
@@ -156,11 +163,22 @@ function renderLocation() {
 }
 
 function reflectProject() {
-  if (showingDiagnosticModel) byId('view-original-model').click();
-  diagnosticState = activeProject().diagnostic;
+  if (showingDiagnosticModel || showingManualModel) byId('view-original-model').click();
+  showingManualModel = false;
+  const project = activeProject();
+  diagnosticState = project.diagnostic;
   renderDiagnostic();
   if (diagnosticState.approved) showDiagnosticModel();
-  projectName.value = activeProject().name;
+  else if (project.manualCapabilities) {
+    showingManualModel = true;
+    capabilities = project.manualCapabilities;
+    modelAvailable = true;
+    addButton.disabled = false;
+    byId('canvas-root').textContent = project.name;
+    byId('canvas-project').textContent = project.name;
+    render();
+  }
+  projectName.value = project.name;
   renderLocation();
 }
 
@@ -199,7 +217,15 @@ function saveProject(changes) {
   if (!choosing) syncProject();
 }
 
-window.athenaProjects = { save: diagnostic => saveProject({ diagnostic }) };
+window.athenaProjects = {
+  save: diagnostic => saveProject({ diagnostic }),
+  useApprovedCanvas() { showingManualModel = false; },
+  saveCanvas(next) {
+    if (!showingManualModel) return false;
+    saveProject({ manualCapabilities: next });
+    return true;
+  }
+};
 
 function saveSettings() {
   const name = projectName.value.trim();
@@ -207,9 +233,15 @@ function saveSettings() {
   if (accessField.value) localStorage.setItem(accessKey, accessField.value);
   else localStorage.removeItem(accessKey);
   saveProject({ name });
+  if (showingManualModel) {
+    byId('canvas-root').textContent = name;
+    byId('canvas-project').textContent = name;
+    renderOverview();
+  }
 }
 
 function saveOnBlur() {
+  if (newProjectDraft) return;
   try {
     saveSettings();
   } catch (error) {
@@ -217,9 +249,10 @@ function saveOnBlur() {
   }
 }
 
-function isEmptyProject({ diagnostic }) {
+function isEmptyProject({ diagnostic, manualCapabilities }) {
   return !diagnostic.turns.length && !diagnostic.root &&
-    !diagnostic.draft?.length && !diagnostic.approved?.length;
+    !diagnostic.draft?.length && !diagnostic.approved?.length &&
+    !manualCapabilities?.length;
 }
 
 function chooseExistingProject(local, existing) {
@@ -253,6 +286,11 @@ async function chooseFolder() {
   let continueSync = false;
   try {
     const handle = await window.showDirectoryPicker({ id: 'athena-project-folder', mode: 'readwrite' });
+    if (newProjectDraft) {
+      newProjectDraft.handle = handle;
+      renderLocation();
+      return;
+    }
     await queue.catch(() => {});
     saveSettings();
     if (!saveDiagnostic({
@@ -355,21 +393,90 @@ saveButton.addEventListener('click', async () => {
   }
 });
 
+async function createProject() {
+  const name = projectName.value.trim();
+  const { id, revision, handle } = newProjectDraft;
+  if (!name) throw new Error('Enter a project name.');
+  if (!handle) throw new Error('Choose a folder for the new project.');
+  if (await handle.requestPermission({ mode: 'readwrite' }) !== 'granted') {
+    throw new Error('Allow access to the folder to create the project.');
+  }
+
+  await queue.catch(() => {});
+  const next = {
+    id, name, revision, manualCapabilities: [],
+    diagnostic: { turns: [], root: null, rootApproved: false, draft: null, approved: null }
+  };
+  const existing = await readFolderProject(handle);
+  if (existing && (existing.id !== id || existing.revision !== revision)) {
+    throw new Error('This folder already contains an Athena project. Choose an empty folder for the new project.');
+  }
+  await writeFolderProject(handle, documentFor(next));
+  await folderRecord(id, handle);
+  putProject({ ...next, folder: { name: handle.name, syncedRevision: revision } }, id);
+  folderHandle = handle;
+  newProjectDraft = null;
+  promptField.value = '';
+  banner.textContent = '';
+  saveMessage.textContent = '';
+  reflectProject();
+  storageMessage.textContent = 'Project created in ' + handle.name + '.';
+}
+
+byId('new-project').addEventListener('click', () => {
+  if (choosing || creating || requesting || !editor.hidden) {
+    storageMessage.textContent = 'Finish the current request or capability edit before starting a new project.';
+    return;
+  }
+  if (!saveDiagnostic({
+    ...diagnosticState,
+    root: rootForm.hidden ? diagnosticState.root : currentRoot(),
+    draft: currentDraft()
+  })) return;
+  newProjectDraft = { id: crypto.randomUUID(), revision: crypto.randomUUID(), handle: null };
+  projectName.value = '';
+  renderLocation();
+  storageMessage.textContent = '';
+  projectName.focus();
+});
+
 byId('open-settings').addEventListener('click', () => {
   projectName.value = activeProject().name;
   renderLocation();
   settings.showModal();
 });
 byId('close-settings').addEventListener('click', () => {
-  if (!choosing) settings.close();
+  if (!choosing && !creating) settings.close();
 });
 projectName.addEventListener('change', saveOnBlur);
 accessField.addEventListener('change', saveOnBlur);
 browseButton.addEventListener('click', chooseFolder);
-settings.addEventListener('cancel', event => { if (choosing) event.preventDefault(); });
+settings.addEventListener('cancel', event => { if (choosing || creating) event.preventDefault(); });
+settings.addEventListener('close', () => {
+  if (!newProjectDraft) return;
+  newProjectDraft = null;
+  projectName.value = activeProject().name;
+  storageMessage.textContent = '';
+  renderLocation();
+});
 byId('project-settings-form').addEventListener('submit', async event => {
   event.preventDefault();
-  if (choosing) return;
+  if (choosing || creating) return;
+  if (newProjectDraft) {
+    creating = true;
+    browseButton.disabled = true;
+    try {
+      await createProject();
+      if (accessField.value) localStorage.setItem(accessKey, accessField.value);
+      else localStorage.removeItem(accessKey);
+    } catch (error) {
+      storageMessage.textContent = error.message;
+    } finally {
+      creating = false;
+      browseButton.disabled = false;
+    }
+    return;
+  }
   try {
     if (folderHandle) {
       const permission = await folderHandle.requestPermission({ mode: 'readwrite' });
