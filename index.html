@@ -18,14 +18,32 @@
 @media(max-width:1000px){.model-layout{grid-template-columns:1fr}.editor{border-left:0;border-top:1px solid #e4e7ee}}
 .diagnostic{margin-bottom:18px;padding:22px 26px}.diagnostic-actions{display:flex;gap:8px;flex-wrap:wrap}.transcript{display:grid;gap:10px;max-height:18rem;overflow:auto;margin-bottom:14px}.transcript p{white-space:pre-wrap;overflow-wrap:anywhere}.diagnostic form:not([hidden])+form{border-top:1px solid #dce0eb;margin-top:18px;padding-top:14px}.diagnostic [role=status]{margin-top:12px}.root{overflow-wrap:anywhere}
 #settings{width:min(540px,calc(100% - 32px));border:1px solid #dce0eb;border-radius:14px;padding:24px;color:#172239}#settings::backdrop{background:#17223988}#settings select{font:inherit;padding:9px;border:1px solid #aeb9cd;border-radius:6px;width:100%}#settings p{margin:0 0 14px}#settings details{margin:14px 0}#settings summary{cursor:pointer;margin-bottom:10px}#project-sync{padding:0 26px 10px}.storage-actions{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
+.workspace-sidebar{min-width:0}
+.workspace-navigation{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:24px}
+.workspace-navigation a,.workspace-navigation button{width:auto}
+.workspace-sidebar button:not(.primary){background:#263552;border-color:#647492;color:#fff}
+.workspace-sidebar label{font-size:13px}
+.workspace-sidebar textarea,.workspace-sidebar input{color:#172239;background:#fff}
+.workspace-sidebar textarea{resize:vertical}
+.workspace-sidebar p{color:#d5ddf0;font-size:13px}
+.workspace-sidebar .transcript:empty{display:none}
+.workspace-sidebar .transcript{max-height:16rem}
+.diagnostic-results{display:grid;gap:16px;margin-bottom:18px}
+.diagnostic-results:has(> form[hidden] + form[hidden]){display:none}
+.diagnostic-results form{min-width:0}
+.diagnostic-results textarea{resize:vertical}
+@media(min-width:801px){.shell{grid-template-columns:minmax(235px,300px) minmax(0,1fr)}}
 </style>
 </head>
 <body>
 <header><span class="mark" aria-hidden="true">◆</span><strong>Obsidian Athena</strong><span>Project workspace</span></header>
 <div class="shell">
-<aside><nav aria-label="Models"><a href="#model" aria-current="page">Capability Model</a><button id="open-settings" type="button" style="margin-top:12px">Settings</button></nav></aside>
-<main id="model">
-<section class="panel diagnostic" id="diagnostic" aria-labelledby="diagnostic-heading" hidden>
+<aside class="workspace-sidebar">
+<nav class="workspace-navigation" aria-label="Workspace">
+<a href="#model" aria-current="page">Capability Model</a>
+<button id="open-settings" type="button">Settings</button>
+</nav>
+<section id="diagnostic" aria-labelledby="diagnostic-heading">
 <h2 id="diagnostic-heading">Ask Athena</h2>
 <div id="diagnostic-transcript" class="transcript" role="log"></div>
 <form id="diagnostic-prompt">
@@ -33,12 +51,16 @@
 <label>AI access code<input id="diagnostic-code" type="password" maxlength="256" required></label>
 <button class="primary" id="diagnostic-send">Send to Athena</button>
 </form>
-<form id="diagnostic-root" hidden></form>
-<form id="diagnostic-model" hidden></form>
 <p id="diagnostic-status" role="status"></p>
 </section>
+</aside>
+<main id="model">
+<div class="diagnostic-results">
+<form class="panel diagnostic" id="diagnostic-root" hidden></form>
+<form class="panel diagnostic" id="diagnostic-model" hidden></form>
+</div>
 <section class="panel" aria-labelledby="heading">
-<div class="toolbar"><div><h1 id="heading">Capability Model</h1><p id="canvas-project">Obsidian Athena</p></div><div class="diagnostic-actions"><button id="view-original-model" hidden>View Athena sample</button><button id="view-diagnostic-model" hidden>View approved model</button><button id="open-diagnostic" aria-controls="diagnostic" aria-expanded="false">Ask Athena</button><button class="primary" id="add">Add capability</button></div></div>
+<div class="toolbar"><div><h1 id="heading">Capability Model</h1><p id="canvas-project">Obsidian Athena</p></div><div class="diagnostic-actions"><button id="view-original-model" hidden>View Athena sample</button><button id="view-diagnostic-model" hidden>View approved model</button><button id="open-diagnostic" aria-controls="diagnostic" aria-expanded="true">Ask Athena</button><button class="primary" id="add">Add capability</button></div></div>
 <div class="model-layout">
 <div class="canvas">
 <div class="root" id="canvas-root">Obsidian Athena</div>
