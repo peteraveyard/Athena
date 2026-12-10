@@ -76,7 +76,7 @@ function renderDiagnostic() {
     transcript.append(line);
   }
 
-  rootForm.hidden = !diagnosticState.root;
+  rootForm.hidden = !diagnosticState.root || diagnosticState.rootApproved;
   rootForm.replaceChildren();
   if (diagnosticState.root) {
     const heading = document.createElement('h3');
@@ -132,6 +132,7 @@ function renderDiagnostic() {
     modelForm.append(approve);
   }
   byId('view-diagnostic-model').hidden = !diagnosticState.approved;
+  window.athenaCanvas?.render();
 }
 
 function currentRoot() {
@@ -204,7 +205,7 @@ promptForm.addEventListener('submit', async event => {
   }
   const draft = {
     ...diagnosticState,
-    root: rootForm.hidden ? null : currentRoot(),
+    root: rootForm.hidden ? diagnosticState.root : currentRoot(),
     draft: currentDraft()
   };
   if (!saveDiagnostic(draft)) return;

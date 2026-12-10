@@ -46,3 +46,8 @@ the new project form.
 To reopen a project, use **Project → Open project** and select the folder
 containing its `athena-project.json`. The browse button beside **Project
 location** is used to choose storage for the project already open.
+
+An approved Root Definition appears in the middle of the capability canvas.
+Use either **+** to add an oval, click inside it to name it, and drag the
+oval by its edge or grip. The project JSON retains the coordinates and the
+root connection is drawn automatically from the stored model.

@@ -56,6 +56,22 @@ header #save-project-status{min-width:0;overflow-wrap:anywhere;color:#d5ddf0;fon
   .workspace-sidebar #diagnostic form{flex-shrink:0}
   .workspace-sidebar .overview{min-height:0;overflow:auto}
 }
+.graph-canvas{position:relative;min-height:660px;padding:0;overflow:hidden;background:#fafbfe}
+.graph-links{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.graph-links line{stroke:#8292ae;stroke-width:2}
+.graph-root{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:min(66%,620px);padding:14px 16px;text-align:center;background:white;border:1px solid #7384a3;border-radius:5px;box-shadow:0 3px 12px #17223915;z-index:1}
+.graph-root h2{margin:0 0 6px;font-size:15px}
+.graph-root p{font-size:14px;line-height:1.45;overflow-wrap:anywhere}
+.graph-add{position:absolute;left:50%;transform:translateX(-50%);width:34px;height:34px;padding:0;font-size:22px;line-height:1;border-radius:50%;color:#532da2;background:#fff}
+.graph-add-top{bottom:calc(100% + 5px)}
+.graph-add-bottom{top:calc(100% + 5px)}
+.graph-oval{position:absolute;transform:translate(-50%,-50%);z-index:2;display:flex;align-items:center;justify-content:center;gap:4px;width:156px;max-width:45%;height:62px;padding:10px 10px 10px 12px;border:1px solid #7155a8;border-radius:50%;background:#f1ebff;cursor:grab;touch-action:none}
+.graph-oval.dragging{cursor:grabbing;z-index:3}
+.graph-oval input{min-width:0;width:100%;border:0;background:transparent;text-align:center;font-size:13px;font-weight:600;padding:3px;color:#251948;cursor:text;touch-action:auto}
+.graph-oval input:focus-visible{outline:2px solid #8a63d9;outline-offset:1px}
+.graph-oval .drag-handle{flex:none;font-size:15px;color:#7155a8;user-select:none}
+.overview-viewport .graph-canvas{overflow:hidden}
+@media(max-width:600px){.graph-root{width:86%;padding:10px}.graph-root p{font-size:12px}.graph-oval{width:125px}}
 </style>
 </head>
 <body>
@@ -92,7 +108,7 @@ header #save-project-status{min-width:0;overflow-wrap:anywhere;color:#d5ddf0;fon
 <section class="panel" aria-labelledby="heading">
 <div class="toolbar"><div><h1 id="heading">Capability Model</h1><p id="canvas-project">Obsidian Athena</p></div><div class="diagnostic-actions"><button id="view-original-model" hidden>View Athena sample</button><button id="view-diagnostic-model" hidden>View approved model</button><button class="primary" id="add">Add capability</button></div></div>
 <div class="model-layout">
-<div class="canvas">
+<div class="canvas" id="card-canvas">
 <div class="root" id="canvas-root">Obsidian Athena</div>
 <div class="stem" aria-hidden="true"></div>
 <div class="cards" id="cards"></div>
@@ -100,6 +116,16 @@ header #save-project-status{min-width:0;overflow-wrap:anywhere;color:#d5ddf0;fon
 <h2 id="unplaced-title">Capabilities without a parent</h2>
 <div class="cards" id="unplaced-cards"></div>
 </section>
+</div>
+<div class="canvas graph-canvas" id="root-canvas" hidden>
+<svg class="graph-links" aria-hidden="true"></svg>
+<div class="graph-root">
+<h2>Root Definition</h2>
+<p id="graph-root-text"></p>
+<button class="graph-add graph-add-top" id="graph-add-top" type="button" aria-label="Add capability above Root Definition">+</button>
+<button class="graph-add graph-add-bottom" id="graph-add-bottom" type="button" aria-label="Add capability below Root Definition">+</button>
+</div>
+<div id="graph-capabilities"></div>
 </div>
 <section class="editor" id="editor" aria-labelledby="editor-title" hidden>
 <form id="capability-form">
@@ -174,13 +200,14 @@ function render() {
     if (index === editingIndex) selectedCard = card;
   });
   unplaced.hidden = unplacedCards.childElementCount === 0;
+  window.athenaCanvas?.render();
   renderOverview();
   status.textContent = modelAvailable ? 'Changes are saved in this browser.' : 'The saved model could not be read. Editing is unavailable.';
 }
 function renderOverview() {
-  const source = document.querySelector('main .canvas');
+  const source = document.querySelector('main .canvas:not([hidden])');
   const viewport = document.getElementById('overview-viewport');
-  if (!source.clientWidth || !viewport.clientWidth) return;
+  if (!source?.clientWidth || !viewport.clientWidth) return;
   const copy = source.cloneNode(true);
   for (const element of copy.querySelectorAll('[id]')) element.removeAttribute('id');
   const scale = Math.min(viewport.clientWidth / source.clientWidth, 150 / source.offsetHeight);
@@ -282,5 +309,6 @@ render();
 </dialog>
 <script src="diagnostic-ui.js"></script>
 <script src="project-storage.js"></script>
+<script src="capability-canvas.js"></script>
 </body>
 </html>

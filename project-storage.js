@@ -222,6 +222,22 @@ function saveProject(changes) {
 window.athenaProjects = {
   save: diagnostic => saveProject({ diagnostic }),
   useApprovedCanvas() { showingManualModel = false; },
+  rootCanvasCapabilities() {
+    const manual = activeProject().manualCapabilities ?? [];
+    const approved = diagnosticState.approved;
+    if (!approved) return manual;
+    return [...approved, ...manual];
+  },
+  saveRootCanvas(next) {
+    if (!diagnosticState.approved) {
+      saveProject({ manualCapabilities: next });
+      return;
+    }
+    const diagnostic = { ...diagnosticState, approved: next };
+    saveProject({ diagnostic, manualCapabilities: [] });
+    diagnosticState = diagnostic;
+    if (showingDiagnosticModel) capabilities = next;
+  },
   saveCanvas(next) {
     if (!showingManualModel) return false;
     saveProject({ manualCapabilities: next });
