@@ -222,6 +222,10 @@ function saveProject(changes) {
 window.athenaProjects = {
   save: diagnostic => saveProject({ diagnostic }),
   useApprovedCanvas() { showingManualModel = false; },
+  hasProjectCanvas() {
+    const project = activeProject();
+    return Boolean(project.folder || project.manualCapabilities || diagnosticState.root);
+  },
   rootCanvasCapabilities() {
     const manual = activeProject().manualCapabilities ?? [];
     const approved = diagnosticState.approved;
@@ -364,6 +368,7 @@ async function chooseFolder(openOnly = false) {
     folderHandle = handle;
     continueSync = true;
     renderLocation();
+    window.athenaCanvas?.render();
     storageMessage.textContent = 'Project saved to ' + handle.name + '.';
   } catch (error) {
     if (error.name !== 'AbortError') {

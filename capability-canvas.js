@@ -64,7 +64,7 @@
   }
 
   function startDrag(event, index, oval) {
-    if (event.button !== 0 || event.target instanceof HTMLInputElement || drag) return;
+    if (event.button !== 0 || event.target instanceof HTMLTextAreaElement || drag) return;
     const bounds = oval.getBoundingClientRect();
     drag = {
       index, id: event.pointerId,
@@ -107,23 +107,37 @@
     grip.className = 'drag-handle';
     grip.setAttribute('aria-hidden', 'true');
     grip.textContent = '⠿';
-    const input = document.createElement('input');
-    input.type = 'text';
-    input.maxLength = 90;
+    const nameBox = document.createElement('div');
+    nameBox.className = 'graph-name';
+    const sizer = document.createElement('span');
+    sizer.className = 'graph-name-sizer';
+    sizer.setAttribute('aria-hidden', 'true');
+    const input = document.createElement('textarea');
+    input.rows = 1;
     input.value = capability.name;
     input.placeholder = 'Capability name';
+    const resizeName = () => {
+      sizer.textContent = input.value || input.placeholder;
+      draw();
+    };
+    sizer.textContent = input.value || input.placeholder;
+    input.addEventListener('input', resizeName);
     input.setAttribute('aria-label', 'Capability name ' + (index + 1));
     input.addEventListener('change', () => {
       const name = input.value.trim();
       const next = items.map((item, itemIndex) => itemIndex === index ? { ...item, name } : item);
       save(next);
       input.value = items[index].name;
-      draw();
+      resizeName();
     });
     input.addEventListener('keydown', event => {
-      if (event.key === 'Enter') input.blur();
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        input.blur();
+      }
     });
-    oval.append(grip, input);
+    nameBox.append(sizer, input);
+    oval.append(grip, nameBox);
     oval.addEventListener('pointerdown', event => startDrag(event, index, oval));
     oval.addEventListener('pointermove', event => moveDrag(event, index, oval));
     for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
@@ -135,14 +149,17 @@
 
   function render() {
     const definition = diagnosticState.rootApproved && diagnosticState.root?.definition;
-    canvas.hidden = !definition;
-    cards.hidden = !!definition;
-    addButton.hidden = !!definition;
-    if (!definition) return;
+    const showCanvas = Boolean(definition || window.athenaProjects.hasProjectCanvas());
+    canvas.hidden = !showCanvas;
+    cards.hidden = showCanvas;
+    addButton.hidden = showCanvas;
+    if (!showCanvas) return;
 
     document.getElementById('view-original-model').hidden = true;
     document.getElementById('view-diagnostic-model').hidden = true;
-    rootText.textContent = definition;
+    rootText.textContent = definition || (diagnosticState.root
+      ? 'Approve the draft to place it here.'
+      : 'Define the project’s purpose in Ask Athena.');
     items = window.athenaProjects.rootCanvasCapabilities().map(positioned);
     drag = null;
     links.replaceChildren();
