@@ -32,7 +32,8 @@ try {
 
 function saveDiagnostic(next) {
   try {
-    localStorage.setItem(diagnosticKey, JSON.stringify(next));
+    if (window.athenaProjects) window.athenaProjects.save(next);
+    else localStorage.setItem(diagnosticKey, JSON.stringify(next));
   } catch {
     banner.textContent = 'The browser could not save this change. Try again.';
     return false;

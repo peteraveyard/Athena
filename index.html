@@ -17,12 +17,13 @@
 .unplaced .cards{border-top:0;padding-top:0}
 @media(max-width:1000px){.model-layout{grid-template-columns:1fr}.editor{border-left:0;border-top:1px solid #e4e7ee}}
 .diagnostic{margin-bottom:18px;padding:22px 26px}.diagnostic-actions{display:flex;gap:8px;flex-wrap:wrap}.transcript{display:grid;gap:10px;max-height:18rem;overflow:auto;margin-bottom:14px}.transcript p{white-space:pre-wrap;overflow-wrap:anywhere}.diagnostic form:not([hidden])+form{border-top:1px solid #dce0eb;margin-top:18px;padding-top:14px}.diagnostic [role=status]{margin-top:12px}.root{overflow-wrap:anywhere}
+#settings{width:min(540px,calc(100% - 32px));border:1px solid #dce0eb;border-radius:14px;padding:24px;color:#172239}#settings::backdrop{background:#17223988}#settings select{font:inherit;padding:9px;border:1px solid #aeb9cd;border-radius:6px;width:100%}#settings p{margin:0 0 14px}#settings details{margin:14px 0}#settings summary{cursor:pointer;margin-bottom:10px}#project-sync{padding:0 26px 10px}.storage-actions{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
 </style>
 </head>
 <body>
 <header><span class="mark" aria-hidden="true">◆</span><strong>Obsidian Athena</strong><span>Project workspace</span></header>
 <div class="shell">
-<aside><nav aria-label="Models"><a href="#model" aria-current="page">Capability Model</a></nav></aside>
+<aside><nav aria-label="Models"><a href="#model" aria-current="page">Capability Model</a><button id="open-settings" type="button" style="margin-top:12px">Settings</button></nav></aside>
 <main id="model">
 <section class="panel diagnostic" id="diagnostic" aria-labelledby="diagnostic-heading" hidden>
 <h2 id="diagnostic-heading">Ask Athena</h2>
@@ -59,6 +60,7 @@
 </section>
 </div>
 <div class="status" id="status" role="status"></div>
+<p id="project-sync" role="status" hidden></p>
 </section></main>
 </div>
 <script>
@@ -185,6 +187,30 @@ form.addEventListener('submit', event => {
 });
 render();
 </script>
+<dialog id="settings" aria-labelledby="settings-heading">
+<h2 id="settings-heading">Project storage</h2>
+<label>Current project<select id="project-list"></select></label>
+<div class="storage-actions"><button id="new-project" type="button">New project</button></div>
+<label>Project name<input id="project-name" maxlength="120" required></label>
+<p id="storage-location"></p>
+<div class="storage-actions">
+<button id="save-project-name" type="button">Save name</button>
+<button id="choose-folder" type="button">Choose Google Drive folder</button>
+<button id="open-drive-project" type="button">Open project from Drive</button>
+<button id="retry-drive" type="button" hidden>Reconnect and sync</button>
+</div>
+<details id="drive-setup">
+<summary>Google Drive connection setup</summary>
+<label>Google OAuth web client ID<input id="google-client-id" autocomplete="off"></label>
+<label>Google Picker API key<input id="google-api-key" autocomplete="off"></label>
+<label>Google Cloud project number<input id="google-app-id" inputmode="numeric" autocomplete="off"></label>
+<button id="save-drive-config" type="button">Save Google configuration</button>
+</details>
+<p id="storage-message" role="status"></p>
+<form method="dialog" class="actions"><button>Close</button></form>
+</dialog>
 <script src="diagnostic-ui.js"></script>
+<script src="drive-storage.js"></script>
+<script src="project-storage.js"></script>
 </body>
 </html>
