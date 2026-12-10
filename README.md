@@ -34,3 +34,7 @@ keeps a local copy to preserve changes after a failed file write. If access
 expires, use **Save** in Project settings to renew permission and sync.
 The access code is stored only in browser storage and is excluded from the
 project JSON.
+
+Use **Save** in the top menu to verify the current project file and write the
+Root Definition, approval state, and CATWOE fields to `root-definition.md` in
+the same folder.

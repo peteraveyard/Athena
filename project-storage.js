@@ -1,5 +1,6 @@
 const projectsKey = 'obsidian-athena.projects.v1';
 const projectFilename = 'athena-project.json';
+const rootFilename = 'root-definition.md';
 const accessKey = 'obsidian-athena.access-code.v1';
 const settings = byId('settings');
 const locationLabel = byId('storage-location');
@@ -94,19 +95,51 @@ async function readFolderProject(handle) {
   }
 }
 
-async function writeFolderProject(handle, data) {
-  const entry = await handle.getFileHandle(projectFilename, { create: true });
+async function writeFolderFile(handle, filename, content) {
+  const entry = await handle.getFileHandle(filename, { create: true });
   const stream = await entry.createWritable();
   try {
-    await stream.write(JSON.stringify(data, null, 2) + '\n');
+    await stream.write(content);
     await stream.close();
   } catch (error) {
     await stream.abort().catch(() => {});
     throw error;
   }
+}
+
+async function writeFolderProject(handle, data) {
+  await writeFolderFile(handle, projectFilename, JSON.stringify(data, null, 2) + '\n');
   const verified = await readFolderProject(handle);
   if (JSON.stringify(data) !== JSON.stringify(verified)) {
     throw new Error('Athena could not verify the folder copy. Changes are still saved in this browser.');
+  }
+}
+
+async function writeRootDefinition(handle, project) {
+  const { root, rootApproved } = project.diagnostic;
+  const marker = '<!-- Athena project ' + project.id + ' -->';
+  try {
+    const entry = await handle.getFileHandle(rootFilename);
+    const previous = await (await entry.getFile()).text();
+    if (!previous.startsWith(marker + '\n')) {
+      throw new Error('A different root-definition.md already exists. Athena kept it intact.');
+    }
+  } catch (error) {
+    if (error.name !== 'NotFoundError') throw error;
+  }
+
+  const sections = Object.entries(rootFields)
+    .filter(([key]) => key !== 'definition')
+    .map(([key, label]) => '## ' + label + '\n\n' + (root[key] || 'Unknown'));
+  const content = [
+    marker, '# Root Definition', project.name, rootApproved ? '**Approved**' : '**Draft**',
+    root.definition, ...sections
+  ].join('\n\n') + '\n';
+
+  await writeFolderFile(handle, rootFilename, content);
+  const entry = await handle.getFileHandle(rootFilename);
+  if (await (await entry.getFile()).text() !== content) {
+    throw new Error('Athena could not verify the Root Definition file.');
   }
 }
 
@@ -185,7 +218,7 @@ function saveOnBlur() {
 }
 
 async function chooseFolder() {
-  if (choosing || requesting || !editor.hidden) {
+  if (choosing || saveButton.disabled || requesting || !editor.hidden) {
     storageMessage.textContent = 'Finish the current request or capability edit before choosing a folder.';
     return;
   }
@@ -248,6 +281,52 @@ async function chooseFolder() {
     if (continueSync) syncProject();
   }
 }
+
+const saveButton = byId('save-project');
+const saveMessage = byId('save-project-status');
+
+saveButton.addEventListener('click', async () => {
+  if (choosing || requesting || !editor.hidden) {
+    saveMessage.textContent = 'Finish the current request or capability edit first.';
+    return;
+  }
+
+  const handle = folderHandle;
+  if (!handle) {
+    saveMessage.textContent = 'Choose a project location under Project first.';
+    return;
+  }
+
+  saveButton.disabled = true;
+  saveMessage.textContent = 'Saving project…';
+  try {
+    if (await handle.requestPermission({ mode: 'readwrite' }) !== 'granted') {
+      throw new Error('Allow access to the selected folder to save the project.');
+    }
+    if (!saveDiagnostic({
+      ...diagnosticState,
+      root: rootForm.hidden ? diagnosticState.root : currentRoot(),
+      draft: currentDraft()
+    })) throw new Error('Athena could not save the browser copy.');
+
+    await syncProject();
+    const project = activeProject();
+    const verified = await readFolderProject(handle);
+    if (JSON.stringify(verified) !== JSON.stringify(documentFor(project))) {
+      throw new Error('The project file changed or moved. Your browser copy is still saved.');
+    }
+    if (!project.diagnostic.root?.definition) {
+      saveMessage.textContent = 'Project saved. Add a Root Definition to save it as a separate file.';
+      return;
+    }
+    await writeRootDefinition(handle, project);
+    saveMessage.textContent = 'Project and Root Definition saved to ' + handle.name + '.';
+  } catch (error) {
+    saveMessage.textContent = error.message;
+  } finally {
+    saveButton.disabled = false;
+  }
+});
 
 byId('open-settings').addEventListener('click', () => {
   projectName.value = activeProject().name;

@@ -33,7 +33,8 @@
 .diagnostic-results form{min-width:0}
 .diagnostic-results textarea{resize:vertical}
 @media(min-width:801px){.shell{grid-template-columns:minmax(235px,300px) minmax(0,1fr)}}
-header #open-settings{margin-left:8px;background:#263552;border-color:#647492;color:#fff}
+header #save-project,header #open-settings{margin-left:8px;background:#263552;border-color:#647492;color:#fff}
+header #save-project-status{min-width:0;overflow-wrap:anywhere;color:#d5ddf0;font-size:13px}
 .workspace-sidebar{display:flex;flex-direction:column;gap:20px}
 .workspace-sidebar #diagnostic,.overview{padding:14px;border:1px solid #53617c;border-radius:10px}
 .overview h2{font-size:16px;margin:0 0 12px}
@@ -45,7 +46,7 @@ header #open-settings{margin-left:8px;background:#263552;border-color:#647492;co
 </style>
 </head>
 <body>
-<header><span class="mark" aria-hidden="true">◆</span><strong>Obsidian Athena</strong><nav aria-label="Main menu"><button id="open-settings" type="button" aria-haspopup="dialog">Project</button></nav></header>
+<header><span class="mark" aria-hidden="true">◆</span><strong>Obsidian Athena</strong><nav aria-label="Main menu"><button id="save-project" type="button">Save</button><button id="open-settings" type="button" aria-haspopup="dialog">Project</button></nav><p id="save-project-status" role="status"></p></header>
 <div class="shell">
 <aside class="workspace-sidebar">
 <section id="diagnostic" aria-labelledby="diagnostic-heading">
