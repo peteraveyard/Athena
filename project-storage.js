@@ -271,8 +271,24 @@ function chooseExistingProject(local, existing) {
   });
 }
 
-async function chooseFolder() {
-  if (choosing || saveButton.disabled || requesting || !editor.hidden) {
+async function openFolderProject(handle, existing) {
+  const known = workspace.projects[existing.id];
+  if (known && known.folder?.syncedRevision !== known.revision && known.revision !== existing.revision) {
+    throw new Error('This project has newer browser changes. Its folder copy was left untouched.');
+  }
+  await folderRecord(existing.id, handle);
+  putProject({ ...existing, folder: { name: handle.name, syncedRevision: existing.revision } }, existing.id);
+  folderHandle = handle;
+  newProjectDraft = null;
+  promptField.value = '';
+  banner.textContent = '';
+  saveMessage.textContent = '';
+  reflectProject();
+  storageMessage.textContent = 'Opened ' + existing.name + '.';
+}
+
+async function chooseFolder(openOnly = false) {
+  if (choosing || creating || saveButton.disabled || requesting || !editor.hidden) {
     storageMessage.textContent = 'Finish the current request or capability edit before choosing a folder.';
     return;
   }
@@ -286,13 +302,13 @@ async function chooseFolder() {
   let continueSync = false;
   try {
     const handle = await window.showDirectoryPicker({ id: 'athena-project-folder', mode: 'readwrite' });
-    if (newProjectDraft) {
+    if (newProjectDraft && !openOnly) {
       newProjectDraft.handle = handle;
       renderLocation();
       return;
     }
     await queue.catch(() => {});
-    saveSettings();
+    if (!newProjectDraft) saveSettings();
     if (!saveDiagnostic({
       ...diagnosticState,
       root: rootForm.hidden ? diagnosticState.root : currentRoot(),
@@ -301,6 +317,11 @@ async function chooseFolder() {
 
     const local = activeProject();
     const existing = await readFolderProject(handle);
+    if (openOnly) {
+      if (!existing) throw new Error('This folder does not contain an Athena project. Select the folder that contains athena-project.json.');
+      await openFolderProject(handle, existing);
+      return;
+    }
     if (existing) {
       if (existing.id !== local.id) {
         const action = await chooseExistingProject(local, existing);
@@ -311,15 +332,7 @@ async function chooseFolder() {
             throw new Error('The folder project changed. Choose the folder again.');
           }
         } else {
-          const known = workspace.projects[existing.id];
-          if (known && known.folder?.syncedRevision !== known.revision && known.revision !== existing.revision) {
-            throw new Error('This project has newer browser changes. Its folder copy was left untouched.');
-          }
-          await folderRecord(existing.id, handle);
-          putProject({ ...existing, folder: { name: handle.name, syncedRevision: existing.revision } }, existing.id);
-          folderHandle = handle;
-          reflectProject();
-          storageMessage.textContent = 'Project opened.';
+          await openFolderProject(handle, existing);
           return;
         }
       } else if (existing.revision !== local.revision && existing.revision !== local.folder?.syncedRevision) {
@@ -450,7 +463,8 @@ byId('close-settings').addEventListener('click', () => {
 });
 projectName.addEventListener('change', saveOnBlur);
 accessField.addEventListener('change', saveOnBlur);
-browseButton.addEventListener('click', chooseFolder);
+browseButton.addEventListener('click', () => chooseFolder());
+byId('open-project').addEventListener('click', () => chooseFolder(true));
 settings.addEventListener('cancel', event => { if (choosing || creating) event.preventDefault(); });
 settings.addEventListener('close', () => {
   if (!newProjectDraft) return;

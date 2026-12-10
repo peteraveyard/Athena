@@ -42,3 +42,7 @@ the same folder.
 To create a separate project, open **Project → New**, enter a name, choose an
 empty folder, and click **Save**. Closing the settings before saving discards
 the new project form.
+
+To reopen a project, use **Project → Open project** and select the folder
+containing its `athena-project.json`. The browse button beside **Project
+location** is used to choose storage for the project already open.
