@@ -171,9 +171,7 @@ promptForm.addEventListener('submit', async event => {
   const message = promptField.value.trim();
   if (!message) return;
   if (!accessField.value) {
-    banner.textContent = 'Enter your AI access code in Project settings.';
-    byId('open-settings').click();
-    accessField.focus();
+    banner.textContent = 'Open Project, enter your AI access code, then return here and click Send to Athena. Your message is still here.';
     return;
   }
   const draft = {
