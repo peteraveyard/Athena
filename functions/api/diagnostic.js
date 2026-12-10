@@ -84,7 +84,21 @@ export async function onRequestPost({ request, env }) {
       })
     });
 
-    if (!response.ok) return json({ error: 'Athena could not reach the AI service. Try again.' }, 502);
+    if (!response.ok) {
+      const problem = await response.json().catch(() => null);
+      const code = problem?.error?.code;
+      let message = 'OpenAI could not process this request. Try again.';
+      if (response.status === 401) message = 'OpenAI rejected the API key. Check OPENAI_API_KEY in Cloudflare.';
+      if (response.status === 403 || code === 'model_not_found') {
+        message = 'The OpenAI key or project lacks access to Responses or the selected model.';
+      }
+      if (response.status === 429) {
+        message = code === 'insufficient_quota'
+          ? 'The OpenAI project has no available API quota. Check its API billing and spending limits.'
+          : 'OpenAI is rate limiting requests. Wait briefly and retry.';
+      }
+      return json({ error: message }, 502);
+    }
     const result = await response.json();
     const output = result.output?.flatMap(item => item.content ?? [])
       .find(item => item.type === 'output_text');
