@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Obsidian Athena</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:15px system-ui,sans-serif;color:#172239;background:#f1f3f9}header,aside{background:#172239;color:#fff}header{height:76px;display:flex;align-items:center;padding:0 28px;gap:14px}header strong{font-size:22px}header span:last-child{color:#bdc8e0;border-left:1px solid #46516a;padding-left:22px;margin-left:8px}.mark{color:#ac90ff;font-size:30px}.shell{display:grid;grid-template-columns:215px 1fr;min-height:calc(100vh - 76px)}aside{padding:24px 16px}aside a{display:block;color:#eee7ff;background:#382d5d;padding:12px 14px;border-radius:8px;text-decoration:none}main{padding:28px;min-width:0}.panel{background:#fff;border:1px solid #dce0eb;border-radius:14px;overflow:hidden}.toolbar{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:22px 26px;border-bottom:1px solid #e4e7ee}h1{font-size:24px;margin:0 0 4px}p{margin:0;color:#54617a}button{font:inherit;cursor:pointer;border:1px solid #cbd3e5;border-radius:8px;padding:9px 13px;background:#fff;color:inherit}.primary{background:#532da2;border-color:#532da2;color:white;white-space:nowrap}button:focus-visible,a:focus-visible{outline:3px solid #8a63d9;outline-offset:2px}.canvas{padding:42px 26px 54px;background:#fafbfe;min-height:450px}.root{width:max-content;max-width:100%;margin:auto;background:#244469;color:#fff;font-weight:700;font-size:19px;padding:16px 30px;border-radius:9px;text-align:center}.stem{height:24px;width:1px;background:#8da0bc;margin:auto}.cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;max-width:960px;margin:auto;border-top:1px solid #8da0bc;padding-top:20px}.card{position:relative;text-align:left;display:grid;align-content:start;gap:8px;background:#edf2fb;border:1px solid #bdcce6;padding:16px;overflow-wrap:anywhere}.card:hover{background:#e5e8fa;border-color:#9680bf}.card span{font-size:14px;line-height:1.5;color:#42516b}.status{padding:12px 26px;border-top:1px solid #e4e7ee;font-size:13px;color:#54617a}dialog{width:min(460px,calc(100% - 32px));border:1px solid #dce0eb;border-radius:12px;padding:24px;color:#172239}dialog::backdrop{background:#17223988}h2{margin:0 0 18px}label{display:grid;gap:6px;margin-bottom:14px;font-weight:600}input,textarea{font:inherit;padding:9px;border:1px solid #aeb9cd;border-radius:6px;width:100%}.actions{display:flex;justify-content:flex-end;gap:8px}.error{color:#982c24;margin-bottom:10px}@media(max-width:800px){.shell{grid-template-columns:1fr}aside{padding:10px 16px}aside a{width:max-content}main{padding:14px}.cards{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:480px){header{padding:0 14px}header span:last-child{display:none}.toolbar,.canvas{padding:18px}.cards{grid-template-columns:1fr}h1{font-size:20px}}
+</style>
+</head>
+<body>
+<header><span class="mark" aria-hidden="true">◆</span><strong>Obsidian Athena</strong><span>Project workspace</span></header>
+<div class="shell">
+<aside><nav aria-label="Models"><a href="#model" aria-current="page">Capability Model</a></nav></aside>
+<main id="model"><section class="panel" aria-labelledby="heading">
+<div class="toolbar"><div><h1 id="heading">Capability Model</h1><p>Obsidian Athena</p></div><button class="primary" id="add">Add capability</button></div>
+<div class="canvas"><div class="root">Obsidian Athena</div><div class="stem" aria-hidden="true"></div><div class="cards" id="cards"></div></div>
+<div class="status" id="status" role="status"></div>
+</section></main>
+</div>
+<dialog id="editor" aria-labelledby="editor-title">
+<form id="capability-form">
+<h2 id="editor-title"></h2>
+<label>Capability name<input id="name" required maxlength="90" autofocus></label>
+<label>Description<textarea id="description" rows="4" maxlength="500"></textarea></label>
+<p class="error" id="error" role="alert" hidden></p>
+<div class="actions"><button type="button" id="cancel">Cancel</button><button class="primary" type="submit">Save capability</button></div>
+</form>
+</dialog>
+<script>
+const storageKey = 'obsidian-athena.capabilities.v1';
+const sample = [
+  { name: 'Capture change requests', description: 'Record what needs to change and why.' },
+  { name: 'Model workflows', description: 'Describe how work is carried out.' },
+  { name: 'Model capabilities', description: 'Map what a business or application can do.' }
+];
+const cards = document.getElementById('cards');
+const status = document.getElementById('status');
+const editor = document.getElementById('editor');
+const form = document.getElementById('capability-form');
+const nameField = document.getElementById('name');
+const descriptionField = document.getElementById('description');
+const error = document.getElementById('error');
+let capabilities = sample;
+let editingIndex = null;
+let modelAvailable = true;
+try {
+  const saved = localStorage.getItem(storageKey);
+  if (saved !== null) {
+    const model = JSON.parse(saved);
+    if (!Array.isArray(model) || !model.every(item => item && typeof item.name === 'string' && typeof item.description === 'string')) {
+      throw new Error('Invalid saved model');
+    }
+    capabilities = model;
+  }
+} catch {
+  modelAvailable = false;
+}
+function render() {
+  cards.replaceChildren();
+  capabilities.forEach((capability, index) => {
+    const card = document.createElement('button');
+    card.type = 'button';
+    card.className = 'card';
+    card.disabled = !modelAvailable;
+    const title = document.createElement('strong');
+    title.textContent = capability.name;
+    card.append(title);
+    if (capability.description) {
+      const description = document.createElement('span');
+      description.textContent = capability.description;
+      card.append(description);
+    }
+    card.addEventListener('click', () => openEditor(index));
+    cards.append(card);
+  });
+  status.textContent = modelAvailable ? 'Changes are saved in this browser.' : 'The saved model could not be read. Editing is unavailable.';
+}
+function openEditor(index) {
+  if (!modelAvailable) return;
+  editingIndex = index;
+  const capability = capabilities[index];
+  document.getElementById('editor-title').textContent = capability ? 'Edit capability' : 'Add capability';
+  nameField.value = capability?.name ?? '';
+  descriptionField.value = capability?.description ?? '';
+  nameField.setCustomValidity('');
+  error.hidden = true;
+  editor.showModal();
+}
+document.getElementById('add').disabled = !modelAvailable;
+document.getElementById('add').addEventListener('click', () => openEditor(null));
+document.getElementById('cancel').addEventListener('click', () => editor.close());
+nameField.addEventListener('input', () => nameField.setCustomValidity(''));
+form.addEventListener('submit', event => {
+  event.preventDefault();
+  const name = nameField.value.trim();
+  if (!name) {
+    nameField.setCustomValidity('Enter a capability name.');
+    nameField.reportValidity();
+    return;
+  }
+  const capability = { name, description: descriptionField.value.trim() };
+  const next = [...capabilities];
+  if (editingIndex === null) next.push(capability);
+  else next[editingIndex] = capability;
+  try {
+    localStorage.setItem(storageKey, JSON.stringify(next));
+  } catch {
+    error.textContent = 'The browser could not save this change. Your draft is still open.';
+    error.hidden = false;
+    return;
+  }
+  capabilities = next;
+  editor.close();
+  render();
+  const focusedIndex = editingIndex ?? next.length - 1;
+  cards.children[focusedIndex].focus();
+  status.textContent = 'Capability saved in this browser.';
+});
+render();
+</script>
+</body>
+</html>
