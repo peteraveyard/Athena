@@ -15,11 +15,16 @@ const promptField = byId('diagnostic-message');
 const accessField = byId('diagnostic-code');
 const banner = byId('diagnostic-status');
 const transcript = byId('diagnostic-transcript');
+const diagnosticSummary = byId('diagnostic-summary');
+const diagnosticStage = byId('diagnostic-stage');
+const diagnosticReply = byId('diagnostic-reply');
+const diagnosticHistory = byId('diagnostic-history');
 const rootForm = byId('diagnostic-root');
 const modelForm = byId('diagnostic-model');
 
 let diagnosticState = { turns: [], root: null, rootApproved: false, draft: null, approved: null };
 let requesting = false;
+let refiningRoot = false;
 let showingDiagnosticModel = false;
 
 try {
@@ -53,6 +58,15 @@ function field(label, value, multiline, limit) {
 }
 
 function renderDiagnostic() {
+  const { turns, root, rootApproved, draft, approved } = diagnosticState;
+  diagnosticSummary.hidden = !turns.length && !root;
+  diagnosticHistory.hidden = !turns.length;
+  diagnosticStage.textContent = approved ? 'Capability model approved'
+    : draft ? 'Draft capabilities ready for review'
+    : rootApproved ? 'Root Definition approved'
+    : root ? 'Root Definition ready for review' : 'Defining the Root Definition';
+  diagnosticReply.textContent = turns.findLast(turn => turn.speaker === 'Athena')?.message ?? '';
+
   transcript.replaceChildren();
   for (const turn of diagnosticState.turns) {
     const line = document.createElement('p');
@@ -72,7 +86,7 @@ function renderDiagnostic() {
       const { wrapper, input } = field(label, diagnosticState.root[key] ?? '', true, 1200);
       input.name = key;
       input.required = key === 'definition';
-      input.readOnly = diagnosticState.rootApproved;
+      input.readOnly = diagnosticState.rootApproved || !refiningRoot;
       rootForm.append(wrapper);
     }
     if (!diagnosticState.rootApproved) {
@@ -80,7 +94,20 @@ function renderDiagnostic() {
       approve.textContent = 'Approve Root Definition';
       approve.className = 'primary';
       approve.disabled = requesting;
-      rootForm.append(approve);
+      const actions = document.createElement('div');
+      actions.className = 'diagnostic-actions';
+      const refine = document.createElement('button');
+      refine.type = 'button';
+      refine.textContent = 'Refine Root Definition';
+      refine.disabled = requesting || refiningRoot;
+      refine.addEventListener('click', () => {
+        refiningRoot = true;
+        for (const input of rootForm.querySelectorAll('textarea')) input.readOnly = false;
+        refine.disabled = true;
+        rootForm.elements.namedItem('definition').focus();
+      });
+      actions.append(refine, approve);
+      rootForm.append(actions);
     }
   }
 
@@ -131,6 +158,7 @@ rootForm.addEventListener('submit', event => {
     return;
   }
   if (saveDiagnostic({ ...diagnosticState, root, rootApproved: true })) {
+    refiningRoot = false;
     renderDiagnostic();
     banner.textContent = 'Root Definition approved. Tell Athena what the business needs to be able to do, or ask for a draft model.';
     promptField.focus();
@@ -181,6 +209,11 @@ promptForm.addEventListener('submit', async event => {
   };
   if (!saveDiagnostic(draft)) return;
   requesting = true;
+  const pendingPrompt = promptField.value;
+  promptField.value = '';
+  promptField.readOnly = true;
+  promptField.focus();
+  let replySaved = false;
   byId('diagnostic-send').disabled = true;
   for (const control of [...rootForm.elements, ...modelForm.elements]) control.disabled = true;
   banner.textContent = 'Athena is working on your reply…';
@@ -214,13 +247,16 @@ promptForm.addEventListener('submit', async event => {
       })).filter(item => item.name);
     }
     if (saveDiagnostic(next)) {
-      if (promptField.value.trim() === message) promptField.value = '';
-      banner.textContent = 'Reply received.';
+      replySaved = true;
+      if (next.root !== draft.root) refiningRoot = false;
+      banner.textContent = '';
     }
   } catch (error) {
     banner.textContent = error instanceof SyntaxError ? 'Athena could not reach the server. Try again.' : error.message;
   } finally {
     requesting = false;
+    if (!replySaved) promptField.value = pendingPrompt;
+    promptField.readOnly = false;
     byId('diagnostic-send').disabled = false;
     renderDiagnostic();
   }

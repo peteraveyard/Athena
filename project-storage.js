@@ -167,6 +167,8 @@ function reflectProject() {
   showingManualModel = false;
   const project = activeProject();
   diagnosticState = project.diagnostic;
+  refiningRoot = false;
+  diagnosticHistory.open = false;
   renderDiagnostic();
   if (diagnosticState.approved) showDiagnosticModel();
   else if (project.manualCapabilities) {

@@ -29,9 +29,15 @@
 .workspace-sidebar .transcript:empty{display:none}
 .workspace-sidebar .transcript{max-height:16rem}
 .diagnostic-results{display:grid;gap:16px;margin-bottom:18px}
-.diagnostic-results:has(> form[hidden] + form[hidden]){display:none}
+.diagnostic-results:not(:has(> :not([hidden]))){display:none}
 .diagnostic-results form{min-width:0}
 .diagnostic-results textarea{resize:vertical}
+.diagnostic-summary h2{margin-bottom:8px}
+#diagnostic-stage{font-size:14px;font-weight:650}
+#diagnostic-reply{white-space:pre-wrap;overflow-wrap:anywhere;margin:10px 0}
+#diagnostic-history{margin-top:14px}
+#diagnostic-history summary{cursor:pointer;font-weight:600}
+#diagnostic-history .transcript{margin:12px 0 0}
 @media(min-width:801px){.shell{grid-template-columns:minmax(235px,300px) minmax(0,1fr)}}
 header #save-project,header #open-settings{margin-left:8px;background:#263552;border-color:#647492;color:#fff}
 header #save-project-status{min-width:0;overflow-wrap:anywhere;color:#d5ddf0;font-size:13px}
@@ -58,7 +64,6 @@ header #save-project-status{min-width:0;overflow-wrap:anywhere;color:#d5ddf0;fon
 <aside class="workspace-sidebar">
 <section id="diagnostic" aria-labelledby="diagnostic-heading">
 <h2 id="diagnostic-heading">Ask Athena</h2>
-<div id="diagnostic-transcript" class="transcript" role="log"></div>
 <form id="diagnostic-prompt">
 <label>Your message<textarea id="diagnostic-message" rows="3" maxlength="4000" required placeholder="Describe the business you want to model."></textarea></label>
 <button class="primary" id="diagnostic-send">Send to Athena</button>
@@ -72,6 +77,15 @@ header #save-project-status{min-width:0;overflow-wrap:anywhere;color:#d5ddf0;fon
 </aside>
 <main id="model">
 <div class="diagnostic-results">
+<section class="panel diagnostic diagnostic-summary" id="diagnostic-summary" aria-labelledby="diagnostic-summary-title" hidden>
+<h2 id="diagnostic-summary-title">Diagnostic summary</h2>
+<p id="diagnostic-stage"></p>
+<p id="diagnostic-reply" aria-live="polite"></p>
+<details id="diagnostic-history">
+<summary>Full conversation</summary>
+<div id="diagnostic-transcript" class="transcript"></div>
+</details>
+</section>
 <form class="panel diagnostic" id="diagnostic-root" hidden></form>
 <form class="panel diagnostic" id="diagnostic-model" hidden></form>
 </div>
