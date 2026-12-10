@@ -217,6 +217,27 @@ function saveOnBlur() {
   }
 }
 
+function isEmptyProject({ diagnostic }) {
+  return !diagnostic.turns.length && !diagnostic.root &&
+    !diagnostic.draft?.length && !diagnostic.approved?.length;
+}
+
+function chooseExistingProject(local, existing) {
+  const dialog = byId('folder-choice');
+  const canSave = isEmptyProject(existing);
+  byId('folder-save-current').hidden = !canSave;
+  byId('folder-choice-message').textContent = canSave
+    ? 'This folder contains an empty project named “' + existing.name +
+      '”. You can replace that empty project with “' + local.name + '”.'
+    : 'This folder contains “' + existing.name +
+      '”. To keep working on “' + local.name + '”, cancel and choose a different folder.';
+  dialog.returnValue = 'cancel';
+  return new Promise(resolve => {
+    dialog.addEventListener('close', () => resolve(dialog.returnValue), { once: true });
+    dialog.showModal();
+  });
+}
+
 async function chooseFolder() {
   if (choosing || saveButton.disabled || requesting || !editor.hidden) {
     storageMessage.textContent = 'Finish the current request or capability edit before choosing a folder.';
@@ -244,25 +265,31 @@ async function chooseFolder() {
     const existing = await readFolderProject(handle);
     if (existing) {
       if (existing.id !== local.id) {
-        const open = window.confirm('Open ' + existing.name + ' from this folder? The current project will stay saved in this browser.');
-        if (!open) return;
-        const known = workspace.projects[existing.id];
-        if (known && known.folder?.syncedRevision !== known.revision && known.revision !== existing.revision) {
-          throw new Error('This project has newer browser changes. Its folder copy was left untouched.');
+        const action = await chooseExistingProject(local, existing);
+        if (action !== 'open' && action !== 'save') return;
+        if (action === 'save') {
+          const latest = await readFolderProject(handle);
+          if (!latest || latest.id !== existing.id || latest.revision !== existing.revision || !isEmptyProject(latest)) {
+            throw new Error('The folder project changed. Choose the folder again.');
+          }
+        } else {
+          const known = workspace.projects[existing.id];
+          if (known && known.folder?.syncedRevision !== known.revision && known.revision !== existing.revision) {
+            throw new Error('This project has newer browser changes. Its folder copy was left untouched.');
+          }
+          await folderRecord(existing.id, handle);
+          putProject({ ...existing, folder: { name: handle.name, syncedRevision: existing.revision } }, existing.id);
+          folderHandle = handle;
+          reflectProject();
+          storageMessage.textContent = 'Project opened.';
+          return;
         }
-        await folderRecord(existing.id, handle);
-        putProject({ ...existing, folder: { name: handle.name, syncedRevision: existing.revision } }, existing.id);
-        folderHandle = handle;
-        reflectProject();
-        storageMessage.textContent = 'Project opened.';
-        return;
-      }
-      if (existing.revision !== local.revision && existing.revision !== local.folder?.syncedRevision) {
+      } else if (existing.revision !== local.revision && existing.revision !== local.folder?.syncedRevision) {
         throw new Error('The project file has a different revision. Athena kept both copies.');
       }
     }
 
-    if (!existing || existing.revision !== local.revision) await writeFolderProject(handle, documentFor(local));
+    if (!existing || existing.id !== local.id || existing.revision !== local.revision) await writeFolderProject(handle, documentFor(local));
     await folderRecord(local.id, handle);
     putProject({ ...local, folder: { name: handle.name, syncedRevision: local.revision } });
     folderHandle = handle;

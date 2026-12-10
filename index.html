@@ -17,7 +17,7 @@
 .unplaced .cards{border-top:0;padding-top:0}
 @media(max-width:1000px){.model-layout{grid-template-columns:1fr}.editor{border-left:0;border-top:1px solid #e4e7ee}}
 .diagnostic{margin-bottom:18px;padding:22px 26px}.diagnostic-actions{display:flex;gap:8px;flex-wrap:wrap}.transcript{display:grid;gap:10px;max-height:18rem;overflow:auto;margin-bottom:14px}.transcript p{white-space:pre-wrap;overflow-wrap:anywhere}.diagnostic form:not([hidden])+form{border-top:1px solid #dce0eb;margin-top:18px;padding-top:14px}.diagnostic [role=status]{margin-top:12px}.root{overflow-wrap:anywhere}
-#settings{width:min(540px,calc(100% - 32px));border:1px solid #dce0eb;border-radius:14px;padding:24px;color:#172239}#settings::backdrop{background:#17223988}#settings select{font:inherit;padding:9px;border:1px solid #aeb9cd;border-radius:6px;width:100%}#settings p{margin:0 0 14px}#settings details{margin:14px 0}#settings summary{cursor:pointer;margin-bottom:10px}#project-sync{padding:0 26px 10px}.storage-actions{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
+#settings,#folder-choice{width:min(540px,calc(100% - 32px));border:1px solid #dce0eb;border-radius:14px;padding:24px;color:#172239}#settings::backdrop,#folder-choice::backdrop{background:#17223988}#settings select{font:inherit;padding:9px;border:1px solid #aeb9cd;border-radius:6px;width:100%}#settings p{margin:0 0 14px}#settings details{margin:14px 0}#settings summary{cursor:pointer;margin-bottom:10px}#project-sync{padding:0 26px 10px}.storage-actions{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
 .workspace-sidebar{min-width:0}
 .workspace-navigation{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:24px}
 .workspace-navigation a,.workspace-navigation button{width:auto}
@@ -247,6 +247,15 @@ render();
 </div>
 <p id="storage-message" role="status"></p>
 <div class="actions"><button id="close-settings" type="button">Close</button><button class="primary" type="submit">Save</button></div>
+</form>
+</dialog>
+<dialog id="folder-choice" aria-labelledby="folder-choice-title">
+<h2 id="folder-choice-title">Project already in this folder</h2>
+<p id="folder-choice-message"></p>
+<form method="dialog" class="storage-actions">
+<button value="cancel" autofocus>Cancel</button>
+<button id="folder-open-existing" value="open">Open existing project</button>
+<button id="folder-save-current" class="primary" value="save">Save current project here</button>
 </form>
 </dialog>
 <script src="diagnostic-ui.js"></script>
