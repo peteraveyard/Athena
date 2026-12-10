@@ -1,0 +1,98 @@
+const diagnostic = `You run the Obsidian Diagnostic for a business capability model.
+Use the supplied conversation as project evidence. Ask one focused question at a time.
+Never invent facts about the business. Mark assumptions and unknowns explicitly.
+During root discovery, draft a concise statement of the transformation, beneficiaries and purpose
+when there is enough context. Record customers, actors, transformation, worldview, owner and
+environmental constraints alongside it. Use Unknown for unconfirmed facts. Never suggest capabilities
+during root discovery, even if asked. Only the product owner can approve a definition.
+During capability modelling, use the supplied approved definition. Elicit what the business must be
+able to do and suggest a coherent draft for review. Capabilities are business abilities with clear
+verb-led names and short value descriptions. Avoid screens, steps and implementation decisions.
+Only return a replacement model when proposing a complete draft, including retained capabilities.
+For unrelated input, ask the user to return to the current diagnostic step.`;
+
+const string = { type: 'string' };
+function object(properties) {
+  return { type: 'object', properties, required: Object.keys(properties), additionalProperties: false };
+}
+const nullable = schema => ({ anyOf: [schema, { type: 'null' }] });
+const root = object({
+  definition: string, customers: string, actors: string, transformation: string,
+  worldview: string, owner: string, constraints: string
+});
+const model = object({
+  capabilities: { type: 'array', items: object({ name: string, description: string }) }
+});
+
+function json(data, status = 200) {
+  return Response.json(data, { status, headers: { 'Cache-Control': 'no-store' } });
+}
+
+async function matchesCode(supplied, expected) {
+  const encoder = new TextEncoder();
+  const digest = value => crypto.subtle.digest('SHA-256', encoder.encode(value));
+  const [a, b] = await Promise.all([digest(supplied), digest(expected)]);
+  const left = new Uint8Array(a);
+  const right = new Uint8Array(b);
+  let difference = 0;
+  for (let index = 0; index < left.length; index++) difference |= left[index] ^ right[index];
+  return difference === 0;
+}
+
+export async function onRequestPost({ request, env }) {
+  if (!env.OPENAI_API_KEY || !env.ATHENA_ACCESS_CODE) {
+    return json({ error: 'Ask Athena is awaiting its server configuration.' }, 503);
+  }
+
+  const code = request.headers.get('X-Athena-Access-Code') ?? '';
+  if (!code || code.length > 256 || !(await matchesCode(code, env.ATHENA_ACCESS_CODE))) {
+    return json({ error: 'Enter the correct Athena access code.' }, 401);
+  }
+
+  const raw = await request.text();
+  if (raw.length > 64000) return json({ error: 'The conversation is too large to send.' }, 413);
+  let input;
+  try {
+    input = JSON.parse(raw);
+  } catch {
+    return json({ error: 'Invalid request.' }, 400);
+  }
+
+  const { phase, context, message } = input ?? {};
+  if (!['root', 'capabilities'].includes(phase) || !context || typeof context !== 'object' ||
+      typeof message !== 'string' || !message.trim() || message.length > 4000 ||
+      (phase === 'capabilities' && !context.approvedRoot?.definition?.trim?.())) {
+    return json({ error: 'Enter a message and approve the Root Definition before requesting capabilities.' }, 400);
+  }
+
+  const schema = object(phase === 'root'
+    ? { reply: string, root: nullable(root) }
+    : { reply: string, model: nullable(model) });
+
+  try {
+    const response = await fetch('https://api.openai.com/v1/responses', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${env.OPENAI_API_KEY}`, 'Content-Type': 'application/json' },
+      signal: AbortSignal.timeout(40000),
+      body: JSON.stringify({
+        model: 'gpt-4.1-mini',
+        store: false,
+        instructions: diagnostic + '\nCurrent phase: ' + phase,
+        input: JSON.stringify({ context, message }),
+        max_output_tokens: 2200,
+        text: { format: { type: 'json_schema', name: 'athena_diagnostic', strict: true, schema } }
+      })
+    });
+
+    if (!response.ok) return json({ error: 'Athena could not reach the AI service. Try again.' }, 502);
+    const result = await response.json();
+    const output = result.output?.flatMap(item => item.content ?? [])
+      .find(item => item.type === 'output_text');
+    if (result.status !== 'completed' || !output) {
+      return json({ error: 'Athena could not complete that reply. Try a shorter or more specific prompt.' }, 502);
+    }
+    return json(JSON.parse(output.text));
+  } catch {
+    return json({ error: 'Athena could not complete that request. Try again.' }, 502);
+  }
+}

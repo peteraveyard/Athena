@@ -16,17 +16,31 @@
 .unplaced h2{font-size:15px;margin-bottom:12px;color:#42516b}
 .unplaced .cards{border-top:0;padding-top:0}
 @media(max-width:1000px){.model-layout{grid-template-columns:1fr}.editor{border-left:0;border-top:1px solid #e4e7ee}}
+.diagnostic{margin-bottom:18px;padding:22px 26px}.diagnostic-actions{display:flex;gap:8px;flex-wrap:wrap}.transcript{display:grid;gap:10px;max-height:18rem;overflow:auto;margin-bottom:14px}.transcript p{white-space:pre-wrap;overflow-wrap:anywhere}.diagnostic form:not([hidden])+form{border-top:1px solid #dce0eb;margin-top:18px;padding-top:14px}.diagnostic [role=status]{margin-top:12px}.root{overflow-wrap:anywhere}
 </style>
 </head>
 <body>
 <header><span class="mark" aria-hidden="true">◆</span><strong>Obsidian Athena</strong><span>Project workspace</span></header>
 <div class="shell">
 <aside><nav aria-label="Models"><a href="#model" aria-current="page">Capability Model</a></nav></aside>
-<main id="model"><section class="panel" aria-labelledby="heading">
-<div class="toolbar"><div><h1 id="heading">Capability Model</h1><p>Obsidian Athena</p></div><button class="primary" id="add">Add capability</button></div>
+<main id="model">
+<section class="panel diagnostic" id="diagnostic" aria-labelledby="diagnostic-heading" hidden>
+<h2 id="diagnostic-heading">Ask Athena</h2>
+<div id="diagnostic-transcript" class="transcript" role="log"></div>
+<form id="diagnostic-prompt">
+<label>Your message<textarea id="diagnostic-message" rows="3" maxlength="4000" required placeholder="Describe the business you want to model."></textarea></label>
+<label>AI access code<input id="diagnostic-code" type="password" maxlength="256" required></label>
+<button class="primary" id="diagnostic-send">Send to Athena</button>
+</form>
+<form id="diagnostic-root" hidden></form>
+<form id="diagnostic-model" hidden></form>
+<p id="diagnostic-status" role="status"></p>
+</section>
+<section class="panel" aria-labelledby="heading">
+<div class="toolbar"><div><h1 id="heading">Capability Model</h1><p id="canvas-project">Obsidian Athena</p></div><div class="diagnostic-actions"><button id="view-original-model" hidden>View Athena sample</button><button id="view-diagnostic-model" hidden>View approved model</button><button id="open-diagnostic" aria-controls="diagnostic" aria-expanded="false">Ask Athena</button><button class="primary" id="add">Add capability</button></div></div>
 <div class="model-layout">
 <div class="canvas">
-<div class="root">Obsidian Athena</div>
+<div class="root" id="canvas-root">Obsidian Athena</div>
 <div class="stem" aria-hidden="true"></div>
 <div class="cards" id="cards"></div>
 <section class="unplaced" id="unplaced" aria-labelledby="unplaced-title" hidden>
@@ -80,6 +94,9 @@ try {
 } catch {
   modelAvailable = false;
 }
+let originalCapabilities = capabilities;
+const originalModelAvailable = modelAvailable;
+
 function render() {
   cards.replaceChildren();
   unplacedCards.replaceChildren();
@@ -149,7 +166,12 @@ form.addEventListener('submit', event => {
   if (editingIndex === null) capability.withoutParent = true;
   next[savedIndex] = capability;
   try {
-    localStorage.setItem(storageKey, JSON.stringify(next));
+    if (showingDiagnosticModel) {
+      if (!saveDiagnostic({ ...diagnosticState, approved: next })) throw new Error('Save failed');
+    } else {
+      localStorage.setItem(storageKey, JSON.stringify(next));
+      originalCapabilities = next;
+    }
   } catch {
     error.textContent = 'The browser could not save this change. Your draft is still open.';
     error.hidden = false;
@@ -163,5 +185,6 @@ form.addEventListener('submit', event => {
 });
 render();
 </script>
+<script src="diagnostic-ui.js"></script>
 </body>
 </html>
