@@ -175,15 +175,20 @@ body:has(.project-items:not([hidden])) .shell{min-height:calc(100vh - 162px)}
 .related-model-links button{padding:2px 8px 2px 0;border:0;border-radius:0;background:transparent;text-decoration:underline;text-underline-offset:3px}
 .related-model-links button+button{border-left:1px solid #cbd3e5;padding-left:8px}
 .related-model-links [aria-current]{font-weight:700;color:#532da2}
-.information-entities{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:12px}
-.information-entity{border:1px solid #cbd3e5;border-radius:8px;padding:12px}
-.information-entity h4{margin:0 0 6px}
-.information-entity dt{font-weight:600}
-.information-entity dd{margin:0 0 8px}
-.information-relationships{border-collapse:collapse;width:100%;margin:16px 0}
-.information-relationships caption{text-align:left;font-weight:700;margin:8px 0}
-.information-relationships th,.information-relationships td{padding:8px;border-bottom:1px solid #cbd3e5;text-align:left;overflow-wrap:anywhere}
-#information-entities{margin-top:16px}
+.information-class-diagram{margin:18px 0}
+.information-diagram-scroll{overflow-x:auto;background:#f8fafd;border:1px solid #dce0eb;border-radius:8px}
+.information-diagram-canvas{min-width:max-content;padding:16px 0 22px}
+.information-classes{display:flex;align-items:flex-start;gap:96px;padding:0 24px}
+.information-class{flex:0 0 230px;border:1px solid #52658a;background:#fff;overflow-wrap:anywhere}
+.information-class h4{margin:0;padding:9px 12px;background:#e6edf8;color:#172239;text-align:center}
+.information-class ul{list-style:none;border-top:1px solid #52658a;margin:0;padding:8px 12px;font:13px ui-monospace,monospace}
+.information-class li+li{margin-top:5px}
+.information-associations{display:block}
+.information-associations path{fill:none;stroke:#52658a;stroke-width:1.5}
+.information-associations text{font:13px system-ui,sans-serif;fill:#172239;stroke:#f8fafd;stroke-width:5px;paint-order:stroke}
+.information-associations .information-multiplicity{font-weight:700}
+.information-glossary{margin:14px 0}
+.information-glossary summary{cursor:pointer;font-weight:600}
 </style>
 </head>
 <body>
@@ -442,6 +447,6 @@ render();
 <script src="diagnostic-ui.js?v=project-areas"></script>
 <script src="project-storage.js?v=linked-capability"></script>
 <script src="capability-canvas.js?v=use-case-drilldown"></script>
-<script src="workflow-discovery.js?v=use-case-information"></script>
+<script src="workflow-discovery.js?v=uml-information"></script>
 </body>
 </html>

@@ -387,41 +387,92 @@
     byId('workflow-task-list').replaceChildren(row);
     if (!model) return;
 
-    const entitiesHeading = element('h3', 'Entities');
-    entitiesHeading.id = 'information-entities';
-    const entities = element('div', '', 'information-entities');
+    pendingArea.append(informationClassDiagram(model));
+    const glossary = element('details', '', 'information-glossary');
+    glossary.append(element('summary', 'Class and attribute definitions'));
     for (const item of model.entities) {
-      const card = element('section', '', 'information-entity');
-      card.append(element('h4', item.name), element('p', item.description));
+      glossary.append(element('h4', item.name), element('p', item.description));
       const attributes = element('dl');
       for (const attribute of item.attributes) {
         attributes.append(element('dt', attribute.name), element('dd', attribute.description));
       }
-      card.append(attributes);
-      entities.append(card);
+      glossary.append(attributes);
     }
-    pendingArea.append(entitiesHeading, entities);
-    if (model.relationships.length) {
-      const table = element('table', '', 'information-relationships');
-      table.append(element('caption', 'Relationships'));
-      const head = element('thead');
-      const header = element('tr');
-      for (const label of ['From', 'Relationship', 'To', 'Multiplicity']) {
-        const cell = element('th', label);
-        cell.scope = 'col';
-        header.append(cell);
-      }
-      head.append(header);
-      const body = element('tbody');
-      for (const relation of model.relationships) {
-        const row = element('tr');
-        for (const value of [relation.from, relation.label, relation.to, relation.multiplicity]) row.append(element('td', value));
-        body.append(row);
-      }
-      table.append(head, body);
-      pendingArea.append(table);
-    }
+    pendingArea.append(glossary);
     if (model.openQuestions.length) pendingArea.append(notes('Open information questions', model.openQuestions));
+  }
+
+  function informationClassDiagram(model) {
+    const section = element('section', '', 'information-class-diagram');
+    section.id = 'information-entities';
+    const heading = element('h3', 'UML class diagram');
+    const viewport = element('div', '', 'information-diagram-scroll');
+    viewport.tabIndex = 0;
+    viewport.setAttribute('role', 'region');
+    viewport.setAttribute('aria-label', 'UML class diagram');
+    const canvas = element('div', '', 'information-diagram-canvas');
+    const boxWidth = 230;
+    const gap = 96;
+    const padding = 24;
+    const stride = boxWidth + gap;
+    const width = model.entities.length * stride - gap + padding * 2;
+    canvas.style.width = width + 'px';
+
+    const classes = element('div', '', 'information-classes');
+    for (const item of model.entities) {
+      const card = element('section', '', 'information-class');
+      card.append(element('h4', item.name));
+      const attributes = element('ul');
+      for (const attribute of item.attributes) {
+        attributes.append(element('li', attribute.type ? attribute.name + ': ' + attribute.type : attribute.name));
+      }
+      if (item.attributes.length) card.append(attributes);
+      classes.append(card);
+    }
+
+    const indexes = new Map(model.entities.map((item, index) => [item.name, index]));
+    const associations = model.relationships.filter(relation => indexes.has(relation.from) && indexes.has(relation.to));
+    if (associations.length) {
+      const height = 36 + associations.length * 40;
+      const graph = svgElement('svg', { width, height, viewBox: '0 0 ' + width + ' ' + height,
+        class: 'information-associations', role: 'img', 'aria-label': 'Associations and multiplicities' });
+      const counts = new Map();
+      for (const { from, to } of associations) {
+        counts.set(from, (counts.get(from) ?? 0) + 1);
+        counts.set(to, (counts.get(to) ?? 0) + 1);
+      }
+      const used = new Map();
+      function port(name) {
+        const order = (used.get(name) ?? 0) + 1;
+        used.set(name, order);
+        return padding + indexes.get(name) * stride + boxWidth * order / (counts.get(name) + 1);
+      }
+      function label(value, x, y, kind) {
+        if (!value || value === 'unknown') return;
+        const text = svgElement('text', { x, y, class: kind, 'text-anchor': 'middle' });
+        text.textContent = value;
+        graph.append(text);
+      }
+      associations.forEach((relation, index) => {
+        const from = port(relation.from);
+        const to = port(relation.to);
+        const lane = 25 + index * 40;
+        const path = svgElement('path', { d: 'M ' + from + ' ' + height + ' V ' + lane +
+          ' H ' + to + ' V ' + height });
+        const description = svgElement('title');
+        description.textContent = relation.from + ' ' + relation.label + ' ' + relation.to;
+        path.append(description);
+        graph.append(path);
+        label(relation.label, (from + to) / 2, lane - 7, 'information-association-label');
+        label(relation.fromMultiplicity, from, height - 9, 'information-multiplicity');
+        label(relation.toMultiplicity ?? relation.multiplicity, to, height - 9, 'information-multiplicity');
+      });
+      canvas.append(graph);
+    }
+    canvas.append(classes);
+    viewport.append(canvas);
+    section.append(heading, viewport);
+    return section;
   }
 
   async function buildInformationModel(state) {
