@@ -171,9 +171,6 @@
       banner.textContent = message;
       promptField.focus();
     };
-    const later = guide(triageComplete(state)
-      ? 'This step is not yet available in Athena.'
-      : 'Complete Scenario Triage before moving on to this step.');
     const tasks = [
       ['Describe the problem situation', !!state.brief, ask(state.brief ? '' : question)],
       ['Draft the Blue-Sky workflow', !!state.diagram, state.diagram ? focusWorkflow
@@ -190,16 +187,7 @@
         : guide(workflowReady(state) ? 'Assign this problem situation to a capability first.'
           : 'Resolve open questions and confirm the Blue-Sky workflow first.')],
       ['Verify the expanded workflow and business rules', !!currentExpansion(state)?.verified,
-        () => openExpansion(state)],
-      ['Mockups', false, () => {
-        relatedView = 'mockup';
-        styleReferenceMessage = '';
-        render();
-        byId('mockups-title').focus();
-      }],
-      ['Review and approve acceptance tests', false, later],
-      ['Review and confirm the Impact Assessment', false, later],
-      ['Prepare the handover', false, later]
+        () => openExpansion(state)]
     ];
     const next = tasks.findIndex(([, done]) => !done);
     const list = byId('workflow-task-list');
@@ -226,6 +214,42 @@
         }
       }
       return item;
+    }));
+  }
+
+  function renderMandatoryTasks(state) {
+    const ready = !!currentExpansion(state)?.verified;
+    const tasks = [
+      ['Review and approve acceptance criteria', () => {
+        if (!currentExpansion(state)?.criteria.length) {
+          banner.textContent = 'Build the expanded workflow to draft acceptance criteria.';
+          return;
+        }
+        relatedView = 'workflow';
+        render();
+        const criteria = byId('workflow-acceptance-criteria');
+        if (criteria) {
+          criteria.open = true;
+          criteria.querySelector('summary')?.focus();
+          criteria.scrollIntoView({ block: 'center' });
+        }
+        banner.textContent = 'Acceptance criteria are available for review. Approval is not yet available.';
+      }],
+      ['Approve impact assessment', () => {
+        banner.textContent = 'Impact assessment approval is not yet available in Athena.';
+      }],
+      ['Prepare handover', () => {
+        banner.textContent = 'Handover preparation is not yet available in Athena.';
+      }]
+    ];
+    byId('mandatory-task-list').replaceChildren(...tasks.map(([label, action], index) => {
+      const row = element('li');
+      const next = index === 0 && ready;
+      row.dataset.status = next ? 'next' : 'pending';
+      const mark = element('span', '●', 'workflow-task-mark');
+      mark.setAttribute('aria-hidden', 'true');
+      row.append(mark, taskAction(label, action), element('span', next ? 'Next' : '', 'workflow-task-next'));
+      return row;
     }));
   }
 
@@ -1038,6 +1062,7 @@
     ];
     for (const [title, entries] of groups) {
       const group = element('details');
+      if (title === 'Acceptance criteria') group.id = 'workflow-acceptance-criteria';
       group.append(element('summary', title));
       const list = element('ul');
       for (const entry of entries) list.append(element('li', entry));
@@ -1399,6 +1424,8 @@
     workspace.hidden = !isProblem;
     intake.hidden = !isProblem || !!state.brief;
     byId('workflow-tasks').hidden = !isProblem && !isCapability && !isMockups && !isRelatedModel;
+    byId('mandatory-tasks').hidden = !hasDetail;
+    if (hasDetail) renderMandatoryTasks(state);
     if (isProblem) renderTasks(state);
     if (isCapability) renderCapabilityTasks();
     capabilityWorkspace.hidden = !isCapability;
