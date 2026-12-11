@@ -1092,7 +1092,7 @@
       if (!saveProblem({ ...state, triage, expansion, workflowLayouts })) throw new Error('Athena could not save the updated diagram in this browser.');
       triageOpen = false;
       expansionStatus = pending ? triagePendingMessage({ ...state, triage })
-        : result.workflowKept ? 'Rules and criteria drafted. Review the retained diagram before confirming.'
+        : result.workflowKept ? 'Rules and criteria drafted. Review the retained diagram before verifying.'
         : expansion.verified ? '' : 'The diagram is updated. Review its open decisions before verification.';
     } catch (error) {
       expansionStatus = 'Diagram update failed. ' + error.message;
@@ -1162,7 +1162,7 @@
     section.tabIndex = -1;
     section.append(element('h3', 'Expanded workflow · ' + (expansion.verified ? 'Verified' : 'Draft'), 'workflow-expansion-heading'));
     if (expansion.workflowKept && !expansion.verified) {
-      section.append(element('p', 'Athena kept the confirmed diagram and drafted the rules and criteria below. Check the scenario paths before confirming.',
+      section.append(element('p', 'Athena kept the confirmed diagram and drafted the rules and criteria below. Check the scenario paths, then select Verify the expanded workflow and business rules in BA tasks.',
         'workflow-expansion-status'));
     } else if (expansion.updatedAt && !expansion.decisionsPending) {
       const status = element('p', expansion.diagramChanged
@@ -1171,14 +1171,8 @@
       status.setAttribute('role', 'status');
       section.append(status);
     }
-    if (!expansion.verified || expansion.pendingRelatedModels?.length) {
-      const confirm = taskAction('Confirm workflow', () => openExpansion(problemState()));
-      confirm.className = 'primary workflow-confirm-expanded';
-      confirm.disabled ||= !!firstUnansweredScenario(state.triage) || !!expansion.workflow.openDecisions.length;
-      section.append(confirm);
-    }
     if (syncingWorkflowModels) {
-      const progress = element('p', expansionStatus, 'triage-progress workflow-confirm-expanded');
+      const progress = element('p', expansionStatus, 'triage-progress workflow-sync-progress');
       progress.setAttribute('role', 'status');
       section.append(progress);
     }
