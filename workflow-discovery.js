@@ -170,11 +170,7 @@
         : guide(workflowReady(state) ? 'Assign this problem situation to a capability first.'
           : 'Resolve open questions and confirm the Blue-Sky workflow first.')],
       ['Verify the expanded workflow and business rules', !!currentExpansion(state)?.verified,
-        triageComplete(state) ? () => openExpansion(state)
-          : () => {
-            if (state.triage) openTriage(state);
-            banner.textContent = triagePendingMessage(state);
-          }],
+        () => openExpansion(state)],
       ['Wireframe walkthrough (optional)', false, later],
       ['Review and approve acceptance tests', false, later],
       ['Review and confirm the Impact Assessment', false, later],
@@ -356,8 +352,24 @@
   }
 
   async function openExpansion(state) {
-    if (requesting || problemState() !== state || !triageComplete(state)) return;
-    if (currentExpansion(state)) { showExpansion(); return; }
+    if (requesting || problemState() !== state) return;
+    if (!canStartTriage(state)) {
+      banner.textContent = 'Confirm the Blue-Sky workflow and link a capability first.';
+      return;
+    }
+    if (state.triage?.workflowRevision !== state.revision || firstUnansweredScenario(state.triage)) {
+      if (state.triage) openTriage(state);
+      banner.textContent = triagePendingMessage(state);
+      return;
+    }
+
+    const existing = currentExpansion(state);
+    if (existing) {
+      if (!existing.verified && !existing.workflow.openDecisions.length &&
+          saveProblem({ ...state, expansion: { ...existing, verified: true } })) render();
+      showExpansion();
+      return;
+    }
     const scenarios = state.triage.scenarios.filter(item => item.disposition === 'retained');
     if (!scenarios.length) {
       banner.textContent = 'Approve at least one scenario before expanding the workflow.';
@@ -381,8 +393,12 @@
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || 'Athena could not expand the workflow.');
-      const expansion = { ...result, source: JSON.stringify(state.triage), verified: false };
-      saveProblem({ ...state, expansion });
+      const triage = { ...state.triage, confirmed: true };
+      const expansion = { ...result, source: JSON.stringify(triage), verified: !result.workflow.openDecisions.length };
+      if (saveProblem({ ...state, triage, expansion })) {
+        triageOpen = false;
+        if (!expansion.verified) banner.textContent = 'The diagram is updated. Review its open decisions before verification.';
+      }
     } catch (error) {
       banner.textContent = error.message;
     } finally {
@@ -419,11 +435,6 @@
     if (expansion.workflow.openDecisions.length) detail.append(notes('Open decisions', expansion.workflow.openDecisions));
     if (!expansion.verified) {
       const verify = taskAction('Verify workflow and business rules', () => {
-        if (problemState() !== state) {
-          render();
-          banner.textContent = 'The scenario decisions changed. Draft the expanded workflow again before verifying.';
-          return;
-        }
         if (saveProblem({ ...state, expansion: { ...expansion, verified: true } })) {
           render();
           showExpansion();
