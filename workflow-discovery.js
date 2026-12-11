@@ -19,6 +19,7 @@
   let useCaseCapabilityId = null;
   let triageOpen = false;
   let expandingWorkflow = false;
+  let syncingWorkflowModels = false;
   let expansionStatus = '';
 
   const emptyProblem = { brief: '', revision: 0, diagram: null, confirmedRevision: null, turns: [] };
@@ -188,7 +189,7 @@
         ? () => openTriage(state)
         : guide(workflowReady(state) ? 'Assign this problem situation to a capability first.'
           : 'Resolve open questions and confirm the Blue-Sky workflow first.')],
-      ['Verify the expanded workflow and business rules', !!currentExpansion(state)?.verified,
+      ['Verify the expanded workflow and business rules', !!currentExpansion(state)?.verified && !currentExpansion(state)?.pendingRelatedModels?.length,
         () => openExpansion(state)]
     ];
     const next = tasks.findIndex(([, done]) => !done);
@@ -205,7 +206,8 @@
         item.append(element('span', 'Athena is drafting the expanded workflow…', 'triage-progress workflow-task-progress'));
       }
       if (label === 'Verify the expanded workflow and business rules' && expansionStatus && !expandingWorkflow) {
-        item.append(element('span', expansionStatus, 'workflow-task-progress'));
+        item.append(element('span', expansionStatus, syncingWorkflowModels
+          ? 'triage-progress workflow-task-progress' : 'workflow-task-progress'));
       }
       if (label === 'Scenario Triage' && requesting && triageOpen && !state.triage) {
         item.append(element('span', 'Athena is drafting scenarios…', 'triage-progress workflow-task-progress'));
@@ -630,6 +632,31 @@
     return section;
   }
 
+  async function requestRelatedModel(state, view, expansion, message) {
+    const modelKey = view + 'Model', answersKey = view + 'Answers', label = view + ' model';
+    const response = await fetch('/api/diagnostic', {
+      method: 'POST',
+      signal: AbortSignal.timeout(55000),
+      headers: { 'Content-Type': 'application/json', 'X-Athena-Access-Code': accessField.value },
+      body: JSON.stringify({ phase: view + '-model', message,
+        context: { useCase: useCaseName(selectedProblem()), brief: state.brief, evaluation: state.evaluation,
+          diagram: expansion?.workflow ?? state.diagram,
+          scenarios: state.triage?.scenarios.filter(item => item.disposition === 'retained') ?? [],
+          rules: expansion?.rules ?? [], currentModel: state[modelKey],
+          informationModel: view === 'information' ? undefined : state.informationModel,
+          componentModel: view === 'messaging' ? state.componentModel : undefined,
+          decisionAnswers: (state[answersKey] ?? []).map(({ question, answer }) => ({ question, answer })) } })
+    });
+    const model = await response.json().catch(() => null);
+    if (!response.ok || !(view === 'messaging' ? model?.participants?.length : model?.entities?.length)) {
+      throw new Error(model?.error || 'Athena could not build the ' + label + '. Try again.');
+    }
+    const answers = (state[answersKey] ?? []).map(item => ({ ...item, applied: true }));
+    const answered = new Set(answers.map(item => decisionKey(item.question)));
+    model.openQuestions = model.openQuestions.filter(question => !answered.has(decisionKey(question)));
+    return { model, answers };
+  }
+
   async function buildRelatedModel(state, view, updating = false) {
     const modelKey = view + 'Model';
     const answersKey = view + 'Answers';
@@ -647,26 +674,9 @@
     modelStatus = updating ? 'Athena is updating the ' + label + '…' : 'Athena is building the ' + label + '…';
     try {
       render();
-      const response = await fetch('/api/diagnostic', {
-        method: 'POST',
-        signal: AbortSignal.timeout(55000),
-        headers: { 'Content-Type': 'application/json', 'X-Athena-Access-Code': accessField.value },
-        body: JSON.stringify({ phase: view + '-model', message: updating ? 'Update the ' + label + ' using the saved answers.' : 'Draft the logical ' + label + ' for this use case.',
-          context: { useCase: useCaseName(selectedProblem()), brief: state.brief, evaluation: state.evaluation,
-            diagram: expansion?.workflow ?? state.diagram,
-            scenarios: state.triage?.scenarios.filter(item => item.disposition === 'retained') ?? [],
-            rules: expansion?.rules ?? [], currentModel: state[modelKey],
-            informationModel: view === 'information' ? undefined : state.informationModel,
-            componentModel: view === 'messaging' ? state.componentModel : undefined,
-            decisionAnswers: (state[answersKey] ?? []).map(({ question, answer }) => ({ question, answer })) } })
-      });
-      const model = await response.json().catch(() => null);
-      if (!response.ok || !(view === 'messaging' ? model?.participants?.length : model?.entities?.length)) {
-        throw new Error(model?.error || 'Athena could not build the ' + label + '. Try again.');
-      }
-      const answers = (state[answersKey] ?? []).map(item => ({ ...item, applied: true }));
-      const answered = new Set(answers.map(item => decisionKey(item.question)));
-      model.openQuestions = model.openQuestions.filter(question => !answered.has(decisionKey(question)));
+      const result = await requestRelatedModel(state, view, expansion, updating
+        ? 'Update the ' + label + ' using the saved answers.' : 'Draft the logical ' + label + ' for this use case.');
+      const { model, answers } = result;
       if (!saveProblem({ ...state, [modelKey]: model, [answersKey]: answers })) throw new Error('Athena could not save the ' + label + '.');
       modelStatus = updating ? modelTitles[view] + ' updated and saved.' : 'Draft ' + label + ' saved with this use case.';
     } catch (error) {
@@ -772,6 +782,24 @@
     });
   }
 
+  async function requestMockup(state, expansion, message) {
+    const response = await fetch('/api/diagnostic', {
+      method: 'POST',
+      signal: AbortSignal.timeout(55000),
+      headers: { 'Content-Type': 'application/json', 'X-Athena-Access-Code': accessField.value },
+      body: JSON.stringify({ phase: 'mockup', message,
+        context: { useCase: useCaseName(selectedProblem()), brief: state.brief,
+          diagram: expansion?.workflow ?? state.diagram,
+          scenarios: state.triage?.scenarios.filter(item => item.disposition === 'retained') ?? [],
+          rules: expansion?.rules ?? [], currentMockup: state.mockupDraft, styleReference: state.mockupStyleReference?.dataUrl } })
+    });
+    const mockupDraft = await response.json().catch(() => null);
+    if (!response.ok || !mockupDraft?.states?.length) {
+      throw new Error(mockupDraft?.error || 'Athena could not build the mockup. Try again.');
+    }
+    return mockupDraft;
+  }
+
   async function buildMockup(state) {
     if (requesting || problemState() !== state) return;
     if (!accessField.value) {
@@ -785,19 +813,7 @@
     render();
     byId('mockups-title').scrollIntoView({ block: 'start' });
     try {
-      const response = await fetch('/api/diagnostic', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Athena-Access-Code': accessField.value },
-        body: JSON.stringify({ phase: 'mockup', message: 'Build a draft mockup with selectable screen states.',
-          context: { useCase: useCaseName(selectedProblem()), brief: state.brief,
-            diagram: expansion?.workflow ?? state.diagram,
-            scenarios: state.triage?.scenarios.filter(item => item.disposition === 'retained') ?? [],
-            rules: expansion?.rules ?? [], styleReference: state.mockupStyleReference?.dataUrl } })
-      });
-      const mockupDraft = await response.json().catch(() => null);
-      if (!response.ok || !mockupDraft?.states?.length) {
-        throw new Error(mockupDraft?.error || 'Athena could not build the mockup. Try again.');
-      }
+      const mockupDraft = await requestMockup(state, expansion, 'Build a draft mockup with selectable screen states.');
       if (!saveProblem({ ...state, mockupDraft })) throw new Error('Athena could not save the draft mockup.');
       styleReferenceMessage = 'Draft mockup saved with this use case.';
     } catch (error) {
@@ -987,8 +1003,15 @@
 
     const existing = currentExpansion(state);
     if (existing && !refresh && !existing.decisionsPending) {
-      if (!existing.verified && triageComplete(state) && !existing.workflow.openDecisions.length &&
-          saveProblem({ ...state, expansion: { ...existing, verified: true } })) render();
+      const pendingRelatedModels = existing.pendingRelatedModels ?? (existing.handoffEdited ? existingWorkflowModels(state) : []);
+      if ((!existing.verified || existing.pendingRelatedModels === undefined) && triageComplete(state) &&
+          !existing.workflow.openDecisions.length &&
+          saveProblem({ ...state, expansion: { ...existing, verified: true, pendingRelatedModels } })) render();
+      const latest = problemState();
+      const reviewed = currentExpansion(latest);
+      if (reviewed?.verified && reviewed.pendingRelatedModels?.length) {
+        await syncWorkflowModels(latest);
+      }
       showExpansion();
       return;
     }
@@ -1027,8 +1050,11 @@
       const workflow = { ...result.workflow, openDecisions };
       const diagramChanged = !existing ||
         JSON.stringify([existing.workflow.steps, existing.workflow.edges]) !== JSON.stringify([workflow.steps, workflow.edges]);
+      const previousWorkflow = state.expansion?.workflow;
+      const pendingRelatedModels = previousWorkflow && workflowModelSource(previousWorkflow) !== workflowModelSource(workflow)
+        ? existingWorkflowModels(state) : state.expansion?.pendingRelatedModels;
       const expansion = { ...result, workflow, decisionAnswers, source: JSON.stringify(triage),
-        updatedAt: new Date().toISOString(), diagramChanged, verified: !pending && !openDecisions.length };
+        updatedAt: new Date().toISOString(), diagramChanged, pendingRelatedModels, verified: !pending && !openDecisions.length };
       if (!saveProblem({ ...state, triage, expansion })) throw new Error('Athena could not save the updated diagram in this browser.');
       triageOpen = false;
       expansionStatus = pending ? triagePendingMessage({ ...state, triage })
@@ -1039,7 +1065,59 @@
       requesting = expandingWorkflow = false;
       byId('diagnostic-send').disabled = false;
       render();
-      if (currentExpansion(problemState()) && !currentExpansion(problemState()).decisionsPending) showExpansion();
+      const latest = problemState();
+      const expansion = currentExpansion(latest);
+      if (expansion?.verified && expansion.pendingRelatedModels?.length) await syncWorkflowModels(latest);
+      if (expansion && !expansion.decisionsPending) showExpansion();
+    }
+  }
+
+  function workflowModelSource(diagram) {
+    return JSON.stringify([diagram.steps, diagram.edges.map(({ from, to, label, comment }) => [from, to, label, comment || ''])]);
+  }
+
+  function existingWorkflowModels(state) {
+    return [...modelViews, 'mockup'].filter(view => view === 'mockup' ? state.mockupDraft : state[view + 'Model']);
+  }
+
+  async function syncWorkflowModels(state) {
+    const expansion = currentExpansion(state);
+    if (requesting || !expansion?.verified || !expansion.pendingRelatedModels?.length) return;
+    if (!accessField.value) {
+      expansionStatus = 'Enter the AI access code under Project to update the related models.';
+      render();
+      return;
+    }
+    requesting = syncingWorkflowModels = true;
+    byId('diagnostic-send').disabled = true;
+    let view;
+    try {
+      for (view of expansion.pendingRelatedModels) {
+        const latest = problemState();
+        const current = currentExpansion(latest);
+        expansionStatus = 'Updating ' + (modelTitles[view] ?? 'Mockup') + ' from the confirmed workflow…';
+        render();
+        const message = 'Update the existing draft to reflect this confirmed workflow, preserving unaffected details and saved decisions.';
+        let changes;
+        if (view === 'mockup') {
+          changes = { mockupDraft: await requestMockup(latest, current, message) };
+        } else {
+          const { model, answers } = await requestRelatedModel(latest, view, current, message);
+          changes = { [view + 'Model']: model, [view + 'Answers']: answers };
+        }
+        const remaining = current.pendingRelatedModels.filter(item => item !== view);
+        if (!saveProblem({ ...latest, ...changes, expansion: { ...current, pendingRelatedModels: remaining } })) {
+          throw new Error('The revised model could not be saved.');
+        }
+      }
+      expansionStatus = 'Related models updated and saved.';
+    } catch (error) {
+      expansionStatus = (modelTitles[view] ?? 'Mockup') + ' update failed. ' + error.message +
+        ' Select Verify the expanded workflow and business rules to retry.';
+    } finally {
+      requesting = syncingWorkflowModels = false;
+      byId('diagnostic-send').disabled = false;
+      render();
     }
   }
 
@@ -1054,6 +1132,17 @@
         : 'Review saved. The diagram steps and connections stayed the same.', 'workflow-expansion-status');
       status.setAttribute('role', 'status');
       section.append(status);
+    }
+    if (!expansion.verified || expansion.pendingRelatedModels?.length) {
+      const confirm = taskAction('Confirm workflow', () => openExpansion(problemState()));
+      confirm.className = 'primary workflow-confirm-expanded';
+      confirm.disabled ||= !triageComplete(state) || !!expansion.workflow.openDecisions.length;
+      section.append(confirm);
+    }
+    if (syncingWorkflowModels) {
+      const progress = element('p', expansionStatus, 'triage-progress workflow-confirm-expanded');
+      progress.setAttribute('role', 'status');
+      section.append(progress);
     }
     section.append(diagramView(expansion.workflow, 'Expanded activity diagram', state, expansion));
     const detail = element('div', '', 'workflow-notes');
@@ -1750,8 +1839,12 @@
         drag = null;
         preview.replaceChildren();
         if (Math.hypot(event.clientX - active.startX, event.clientY - active.startY) < 5) {
-          selectConnection(connection, handle);
-          handle.focus({ preventScroll: true });
+          if (connection.index === undefined) {
+            selectConnection(connection, handle);
+            handle.focus({ preventScroll: true });
+          } else {
+            openLineMenu(connection.index, handle.offsetLeft, handle.offsetTop, handle);
+          }
           return;
         }
         const target = document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-workflow-step]');
@@ -2297,7 +2390,7 @@
   function saveWorkflowConnection(state, expansion, diagram, turns = state.turns) {
     const changes = expansion
       ? { expansion: { ...expansion, workflow: diagram, verified: false, handoffEdited: true,
-          updatedAt: new Date().toISOString(), diagramChanged: true } }
+          updatedAt: new Date().toISOString(), diagramChanged: true, pendingRelatedModels: existingWorkflowModels(state) } }
       : { diagram, revision: state.revision + 1, confirmedRevision: null };
     const type = expansion ? 'expanded' : 'blueSky';
     const previous = expansion?.workflow ?? state.diagram;

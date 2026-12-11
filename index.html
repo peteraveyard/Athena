@@ -243,6 +243,9 @@ header #project-areas button[aria-pressed="true"]{border-color:#a78bec}
 .workflow-boundary-grip{inset:-5px;width:26px;height:26px;border-radius:50%;background:transparent;border:0}
 .workflow-boundary-grip:hover,.workflow-boundary-grip:focus-visible{outline:2px solid #7155a8}
 .workflow-annotation-grip{width:max-content;height:auto;max-width:220px;padding:2px 4px;transform:translate(-50%,-75%);background:#fafbfe;color:#172239;font:11px system-ui,sans-serif;text-align:center;overflow-wrap:anywhere}
+.workflow-rank{pointer-events:none}
+.workflow-rank .workflow-step,.workflow-rank .workflow-boundary{pointer-events:auto}
+.workflow-confirm-expanded{margin:0 24px 12px}
 </style>
 </head>
 <body>
@@ -505,6 +508,6 @@ render();
 <script src="diagnostic-ui.js?v=project-areas"></script>
 <script src="project-storage.js?v=linked-capability"></script>
 <script src="capability-canvas.js?v=use-case-drilldown"></script>
-<script src="workflow-discovery.js?v=draggable-line-text"></script>
+<script src="workflow-discovery.js?v=workflow-model-sync"></script>
 </body>
 </html>
