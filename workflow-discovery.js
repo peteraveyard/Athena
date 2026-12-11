@@ -218,7 +218,9 @@
   }
 
   function renderMandatoryTasks(state) {
-    const ready = !!currentExpansion(state)?.verified;
+    const expansion = currentExpansion(state);
+    const ready = !!expansion?.verified;
+    const approved = acceptanceCriteriaApproved(state, expansion);
     const tasks = [
       ['Review and approve acceptance criteria', () => {
         if (!currentExpansion(state)?.criteria.length) {
@@ -233,7 +235,7 @@
           criteria.querySelector('summary')?.focus();
           criteria.scrollIntoView({ block: 'center' });
         }
-        banner.textContent = 'Acceptance criteria are available for review. Approval is not yet available.';
+        banner.textContent = '';
       }],
       ['Approve impact assessment', () => {
         banner.textContent = 'Impact assessment approval is not yet available in Athena.';
@@ -244,9 +246,10 @@
     ];
     byId('mandatory-task-list').replaceChildren(...tasks.map(([label, action], index) => {
       const row = element('li');
-      const next = index === 0 && ready;
-      row.dataset.status = next ? 'next' : 'pending';
-      const mark = element('span', '●', 'workflow-task-mark');
+      const done = index === 0 && approved;
+      const next = ready && index === (approved ? 1 : 0);
+      row.dataset.status = done ? 'done' : next ? 'next' : 'pending';
+      const mark = element('span', done ? '✓' : '●', 'workflow-task-mark');
       mark.setAttribute('aria-hidden', 'true');
       row.append(mark, taskAction(label, action), element('span', next ? 'Next' : '', 'workflow-task-next'));
       return row;
@@ -1056,19 +1059,17 @@
       ['Valid scenarios', state.triage.scenarios.filter(item => item.disposition === 'retained').map(item =>
         item.id + ' · ' + item.title + '. ' + item.condition + ' → ' + item.outcome + (item.answer ? ' Decision: ' + item.answer : ''))],
       ['Business rules', expansion.rules.map((item, index) =>
-        'BR-' + String(index + 1).padStart(2, '0') + ' · ' + item.statement + ' (' + item.scenarioId + ' · ' + item.source + ')')],
-      ['Acceptance criteria', expansion.criteria.map(item =>
-        item.scenarioId + ' · Given ' + item.given + ' · When ' + item.when + ' · Then ' + item.then)]
+        'BR-' + String(index + 1).padStart(2, '0') + ' · ' + item.statement + ' (' + item.scenarioId + ' · ' + item.source + ')')]
     ];
     for (const [title, entries] of groups) {
       const group = element('details');
-      if (title === 'Acceptance criteria') group.id = 'workflow-acceptance-criteria';
       group.append(element('summary', title));
       const list = element('ul');
       for (const entry of entries) list.append(element('li', entry));
       group.append(list);
       detail.append(group);
     }
+    detail.append(acceptanceCriteriaReview(state, expansion));
     if (!expansion.decisionsPending && expansion.decisionAnswers?.length) {
       const applied = element('details');
       applied.append(element('summary', 'Applied decisions'));
@@ -1081,6 +1082,93 @@
     if (decisions) detail.append(decisions);
     section.append(detail);
     return section;
+  }
+
+  function acceptanceReviewSource(expansion) {
+    return JSON.stringify([expansion.source, expansion.criteria]);
+  }
+
+  function acceptanceCriteriaApproved(state, expansion) {
+    return !!expansion?.criteria.length &&
+      state.acceptanceReview?.source === acceptanceReviewSource(expansion) &&
+      expansion.criteria.every(item => state.acceptanceReview.decisions.some(decision =>
+        decision.scenarioId === item.scenarioId && decision.status === 'approved'));
+  }
+
+  function acceptanceCriteriaReview(state, expansion) {
+    const group = element('details', '', 'acceptance-review');
+    group.id = 'workflow-acceptance-criteria';
+    group.append(element('summary', 'Acceptance criteria'));
+    const feedback = element('p', '');
+    feedback.setAttribute('role', 'status');
+    group.append(feedback);
+
+    const source = acceptanceReviewSource(expansion);
+    const saved = state.acceptanceReview?.source === source ? state.acceptanceReview.decisions : [];
+    const useCaseId = selectedProblem()?.id;
+    for (const item of expansion.criteria) {
+      const decision = saved.find(entry => entry.scenarioId === item.scenarioId);
+      const card = element('fieldset', '', 'acceptance-criterion');
+      card.append(element('legend', item.scenarioId));
+      const steps = element('dl');
+      for (const [label, text] of [['Given', item.given], ['When', item.when], ['Then', item.then]]) {
+        steps.append(element('dt', label), element('dd', text));
+      }
+      const reason = field('Reason for rejection (optional)', decision?.reason ?? '', true, 1200);
+      reason.wrapper.hidden = decision?.status !== 'rejected';
+      reason.input.readOnly = requesting;
+
+      function saveDecision(status, reasonText) {
+        const latest = problemState();
+        if (requesting || selectedProblem()?.id !== useCaseId || currentExpansion(latest) !== expansion) return false;
+        const existing = latest.acceptanceReview?.source === source ? latest.acceptanceReview.decisions : [];
+        const decisions = existing.filter(entry => entry.scenarioId !== item.scenarioId);
+        decisions.push({ scenarioId: item.scenarioId, status, reason: reasonText });
+        if (!saveProblem({ ...latest, acceptanceReview: { source, decisions } })) {
+          feedback.textContent = 'Athena could not save this review decision. Try again.';
+          return false;
+        }
+        const updated = problemState();
+        renderMandatoryTasks(updated);
+        feedback.textContent = acceptanceCriteriaApproved(updated, expansion)
+          ? 'All acceptance criteria approved.' : 'Review decision saved.';
+        return true;
+      }
+
+      const choices = element('div', '', 'acceptance-review-choices');
+      const radios = [];
+      for (const [status, label] of [['approved', 'Approve'], ['rejected', 'Reject']]) {
+        const wrapper = element('label');
+        const choice = element('input');
+        choice.type = 'radio';
+        choice.name = 'acceptance-' + item.scenarioId;
+        choice.checked = decision?.status === status;
+        choice.disabled = requesting;
+        radios.push([choice, status]);
+        choice.addEventListener('change', () => {
+          if (!choice.checked) return;
+          const previous = reason.wrapper.hidden ? 'approved' : 'rejected';
+          if (!saveDecision(status, status === 'rejected' ? reason.input.value.trim() : '')) {
+            const lastSaved = problemState().acceptanceReview;
+            const lastStatus = lastSaved?.source === source
+              ? lastSaved.decisions.find(entry => entry.scenarioId === item.scenarioId)?.status : undefined;
+            for (const [radio, value] of radios) radio.checked = lastStatus === value;
+            return;
+          }
+          reason.wrapper.hidden = status !== 'rejected';
+          if (status === 'rejected' && previous !== 'rejected') reason.input.focus();
+          if (status === 'approved') reason.input.value = '';
+        });
+        wrapper.append(choice, element('span', label));
+        choices.append(wrapper);
+      }
+      reason.input.addEventListener('change', () => {
+        if (!reason.wrapper.hidden) saveDecision('rejected', reason.input.value.trim());
+      });
+      card.append(steps, choices, reason.wrapper);
+      group.append(card);
+    }
+    return group;
   }
 
   function expansionDecisions(state, expansion) {
@@ -1592,6 +1680,12 @@
         typeof item?.question === 'string' && typeof item.answer === 'string' && typeof item.applied === 'boolean'))) {
         throw new Error('The saved ' + view + ' decisions are invalid.');
       }
+    }
+    if (state.acceptanceReview !== undefined && (typeof state.acceptanceReview?.source !== 'string' ||
+        !Array.isArray(state.acceptanceReview.decisions) || !state.acceptanceReview.decisions.every(item =>
+          typeof item?.scenarioId === 'string' && ['approved', 'rejected'].includes(item.status) &&
+          typeof item.reason === 'string'))) {
+      throw new Error('The saved acceptance criteria review is invalid.');
     }
     if (state.informationAnswers !== undefined && (!Array.isArray(state.informationAnswers) ||
         !state.informationAnswers.every(item => typeof item?.question === 'string' &&

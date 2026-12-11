@@ -199,6 +199,14 @@ body:has(.project-items:not([hidden])) .shell{min-height:calc(100vh - 162px)}
 .messaging-sequence text{font:13px system-ui,sans-serif;fill:#172239;paint-order:stroke;stroke:#f8fafd;stroke-width:4px}
 #mandatory-tasks{margin-top:16px;padding-top:12px;border-top:1px solid #53617c}
 #mandatory-tasks h3{margin:0 0 8px;font-size:14px}
+.acceptance-criterion{margin:12px 0;padding:10px 14px;border:1px solid #cbd3e5;border-radius:8px;min-width:0}
+.acceptance-criterion legend,.acceptance-criterion dt{font-weight:650}
+.acceptance-criterion dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 10px}
+.acceptance-criterion dd{margin:0}
+.acceptance-review-choices{display:flex;gap:18px}
+.acceptance-review-choices label{display:flex;align-items:center;gap:6px;margin:0 0 8px}
+.acceptance-review-choices input{width:auto;margin:0}
+.acceptance-criterion label[hidden]{display:none}
 </style>
 </head>
 <body>
@@ -461,6 +469,6 @@ render();
 <script src="diagnostic-ui.js?v=project-areas"></script>
 <script src="project-storage.js?v=linked-capability"></script>
 <script src="capability-canvas.js?v=use-case-drilldown"></script>
-<script src="workflow-discovery.js?v=mandatory-use-case-tasks"></script>
+<script src="workflow-discovery.js?v=acceptance-review"></script>
 </body>
 </html>
