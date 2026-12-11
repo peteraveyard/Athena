@@ -161,6 +161,13 @@ body:has(.project-items:not([hidden])) .shell{min-height:calc(100vh - 162px)}
 .mockup-scope{margin-top:18px}
 .mockup-scope summary{cursor:pointer;font-weight:650}
 .mockup-scope p,.mockup-scope h3{margin:10px 0 0}
+.mockup-preview{max-width:640px;margin:18px 0}
+.mockup-screen{border:1px solid #aeb9cd;border-top:6px solid var(--mockup-accent,#532da2);border-radius:10px;background:var(--mockup-surface,#fff);padding:18px}
+.mockup-screen dl{display:grid;grid-template-columns:1fr auto;gap:8px;padding:10px;background:#fff;color:#172239;border-radius:6px}
+.mockup-screen dd{margin:0;font-weight:650}
+.mockup-screen h4,.mockup-screen label,.mockup-feedback,.mockup-scenario-refs{background:#fff;color:#172239;padding:6px;border-radius:4px}
+.mockup-screen .primary{margin-top:10px}
+.mockup-feedback,.mockup-scenario-refs{margin-top:8px}
 </style>
 </head>
 <body>
@@ -419,6 +426,6 @@ render();
 <script src="diagnostic-ui.js?v=project-areas"></script>
 <script src="project-storage.js?v=linked-capability"></script>
 <script src="capability-canvas.js?v=use-case-drilldown"></script>
-<script src="workflow-discovery.js?v=mockup-scope"></script>
+<script src="workflow-discovery.js?v=build-mockup"></script>
 </body>
 </html>

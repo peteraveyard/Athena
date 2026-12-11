@@ -361,14 +361,17 @@
     const scopeHeading = element('summary', 'Mockup scope');
     scope.append(scopeHeading);
     const build = element('li');
-    build.dataset.status = reference ? 'next' : 'pending';
-    const buildMark = element('span', '●', 'workflow-task-mark');
+    build.dataset.status = state.mockupDraft ? 'done' : 'next';
+    const buildMark = element('span', state.mockupDraft ? '✓' : '●', 'workflow-task-mark');
     buildMark.setAttribute('aria-hidden', 'true');
     build.append(buildMark, taskAction('Build mockup', () => {
-      scope.open = true;
-      scopeHeading.scrollIntoView({ block: 'nearest' });
-      scopeHeading.focus();
-    }), element('span', reference ? 'Next' : '', 'workflow-task-next'));
+      if (state.mockupDraft) {
+        byId('mockup-preview-title').scrollIntoView({ block: 'start' });
+        byId('mockup-preview-title').focus();
+      } else {
+        buildMockup(state);
+      }
+    }), element('span', state.mockupDraft ? '' : 'Next', 'workflow-task-next'));
     byId('workflow-task-list').replaceChildren(task, build);
     byId('workflow-edit-controls').append(taskAction('Back to workflow', () => selectProblem(selectedProblem().id)), file);
 
@@ -376,6 +379,10 @@
     title.id = 'mockups-title';
     title.tabIndex = -1;
     pendingArea.append(title, element('p', useCaseName(selectedProblem())));
+    const message = element('p', styleReferenceMessage, 'mockup-upload-status');
+    message.setAttribute('role', 'status');
+    pendingArea.append(message);
+    if (state.mockupDraft) pendingArea.append(mockupPreview(state.mockupDraft));
     if (reference) {
       const figure = element('figure', '', 'mockup-reference');
       const image = element('img');
@@ -400,9 +407,6 @@
     }
     scope.append(element('p', reference ? 'Style reference: ' + reference.name : 'You can add a style reference from Upload style guide.'));
     pendingArea.append(scope);
-    const message = element('p', styleReferenceMessage, 'mockup-upload-status');
-    message.setAttribute('role', 'status');
-    pendingArea.append(message);
     file.addEventListener('change', async () => {
       const selectedFile = file.files[0];
       if (!selectedFile || requesting) return;
@@ -411,7 +415,7 @@
       message.textContent = 'Preparing the style reference…';
       try {
         const reference = await prepareStyleReference(selectedFile);
-        if (problemState() === state && saveProblem({ ...state, mockupStyleReference: reference })) {
+        if (problemState() === state && saveProblem({ ...state, mockupStyleReference: reference, mockupDraft: null })) {
           styleReferenceMessage = 'Style reference saved with this use case.';
         } else {
           throw new Error('Athena could not save the style reference. Try a smaller image.');
@@ -424,6 +428,87 @@
         byId('mockups-title')?.focus();
       }
     });
+  }
+
+  async function buildMockup(state) {
+    if (requesting || problemState() !== state) return;
+    if (!accessField.value) {
+      styleReferenceMessage = 'Enter the AI access code under Project to build the mockup.';
+      render();
+      return;
+    }
+    const expansion = currentExpansion(state);
+    requesting = true;
+    styleReferenceMessage = 'Athena is building the mockup…';
+    render();
+    byId('mockups-title').scrollIntoView({ block: 'start' });
+    try {
+      const response = await fetch('/api/diagnostic', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Athena-Access-Code': accessField.value },
+        body: JSON.stringify({ phase: 'mockup', message: 'Build a draft mockup with selectable screen states.',
+          context: { useCase: useCaseName(selectedProblem()), brief: state.brief,
+            diagram: expansion?.workflow ?? state.diagram,
+            scenarios: state.triage?.scenarios.filter(item => item.disposition === 'retained') ?? [],
+            rules: expansion?.rules ?? [], styleReference: state.mockupStyleReference?.dataUrl } })
+      });
+      const mockupDraft = await response.json().catch(() => null);
+      if (!response.ok || !mockupDraft?.states?.length) {
+        throw new Error(mockupDraft?.error || 'Athena could not build the mockup. Try again.');
+      }
+      if (!saveProblem({ ...state, mockupDraft })) throw new Error('Athena could not save the draft mockup.');
+      styleReferenceMessage = 'Draft mockup saved with this use case.';
+    } catch (error) {
+      styleReferenceMessage = error.message;
+    } finally {
+      requesting = false;
+      render();
+      byId('mockup-preview-title')?.focus();
+    }
+  }
+
+  function mockupPreview(draft) {
+    const section = element('section', '', 'mockup-preview');
+    const title = element('h3', draft.title + ' · Draft');
+    title.id = 'mockup-preview-title';
+    title.tabIndex = -1;
+    const chooser = element('select');
+    const label = element('label', 'Screen state');
+    label.append(chooser);
+    const screen = element('div', '', 'mockup-screen');
+    if (/^#[0-9a-f]{6}$/i.test(draft.accent)) screen.style.setProperty('--mockup-accent', draft.accent);
+    if (/^#[0-9a-f]{6}$/i.test(draft.surface)) screen.style.setProperty('--mockup-surface', draft.surface);
+    draft.states.forEach((item, index) => {
+      const option = element('option', item.title);
+      option.value = String(index);
+      chooser.append(option);
+    });
+    function showState() {
+      const item = draft.states[Number(chooser.value)];
+      const rows = element('dl');
+      for (const row of item.rows) rows.append(element('dt', row.label), element('dd', row.value));
+      screen.replaceChildren(element('h4', item.title), rows);
+      if (item.fieldLabel) {
+        const fieldLabel = element('label', item.fieldLabel);
+        const field = element('input');
+        field.value = item.fieldValue;
+        field.readOnly = true;
+        fieldLabel.append(field);
+        screen.append(fieldLabel);
+      }
+      if (item.feedback) screen.append(element('p', item.feedback, 'mockup-feedback'));
+      if (item.primaryAction) {
+        const button = element('button', item.primaryAction, 'primary');
+        button.disabled = true;
+        screen.append(button);
+      }
+      if (item.scenarioIds.length) screen.append(element('p', item.scenarioIds.join(' · '), 'mockup-scenario-refs'));
+    }
+    chooser.addEventListener('change', showState);
+    showState();
+    section.append(title, label, screen);
+    if (draft.openQuestion) section.append(element('p', draft.openQuestion, 'mockup-feedback'));
+    return section;
   }
 
   async function prepareStyleReference(file) {
