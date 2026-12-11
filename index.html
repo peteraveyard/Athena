@@ -141,9 +141,6 @@ body:has(.project-items:not([hidden])) .shell{min-height:calc(100vh - 162px)}
 .workflow-expansion-heading{padding:16px 24px;margin:0}
 #workflow-expansion details{margin:8px 0}
 #workflow-expansion details summary{cursor:pointer;font-weight:600}
-.workspace-sidebar #workflow-triage{padding:14px 0;color:inherit;background:transparent;border:0}
-.workspace-sidebar .triage-scenario{min-width:0;padding:10px;background:#263552;color:#fff;overflow-wrap:anywhere}
-.workspace-sidebar .triage-scenario button{max-width:100%;white-space:normal}
 .workspace-sidebar .workflow-evaluation{background:#263552;color:#fff;margin:10px 0;border-color:#ac90ff}
 .workspace-sidebar .workflow-actions{padding:8px 0}
 </style>
@@ -167,7 +164,6 @@ body:has(.project-items:not([hidden])) .shell{min-height:calc(100vh - 162px)}
 <ol id="workflow-task-list" aria-live="polite"></ol>
 </section>
 <div id="workflow-edit-controls"></div>
-<div id="workflow-triage-controls" hidden></div>
 </section>
 <section class="overview" aria-labelledby="overview-heading" hidden>
 <h2 id="overview-heading">Modelling overview</h2>
@@ -405,6 +401,6 @@ render();
 <script src="diagnostic-ui.js?v=project-areas"></script>
 <script src="project-storage.js?v=linked-capability"></script>
 <script src="capability-canvas.js?v=linked-capability"></script>
-<script src="workflow-discovery.js?v=workflow-sidebar"></script>
+<script src="workflow-discovery.js?v=scenario-canvas"></script>
 </body>
 </html>

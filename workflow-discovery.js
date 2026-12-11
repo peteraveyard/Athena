@@ -723,9 +723,6 @@
     const isCapability = activeArea === 'capability';
     const workflowControls = byId('workflow-edit-controls');
     workflowControls.replaceChildren(...(isProblem ? [evaluationView(state, true)] : []));
-    const triageControls = byId('workflow-triage-controls');
-    triageControls.hidden = !isProblem || !triageOpen;
-    triageControls.replaceChildren(...(isProblem && triageOpen ? [renderTriage(state)] : []));
     const isPending = !!activeArea && !isProblem && !isCapability;
     updateNavigation();
     renderItems(isProblem);
@@ -803,6 +800,7 @@
       byId('overview-viewport').style.height = '';
     }
 
+    if (triageOpen) workspace.append(renderTriage(state));
     if (state.turns?.length) {
       const history = element('details', '', 'workflow-notes');
       history.append(element('summary', 'Full conversation'));
