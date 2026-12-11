@@ -5,7 +5,39 @@
   const question = 'Briefly describe the workflow you want to change. What starts it, who is involved, and what should happen by the end?';
   const namespace = 'http://www.w3.org/2000/svg';
   let resize;
-  let wasOpen = false;
+  const pendingArea = byId('pending-area');
+  const areaButtons = [...byId('project-areas').querySelectorAll('button[data-area]')];
+  const inputDrafts = new Map();
+  let activeArea = null;
+
+  function problemState() {
+    return diagnosticState.problemSituation ?? { brief: '', revision: 0, diagram: null, confirmedRevision: null, turns: [] };
+  }
+
+  function capabilityStarted() {
+    return Boolean(diagnosticState.root || diagnosticState.turns.length ||
+      diagnosticState.draft?.length || window.athenaProjects?.rootCanvasCapabilities().length);
+  }
+
+  function problemStarted() {
+    const state = problemState();
+    return Boolean(state.brief || state.diagram || state.turns?.length);
+  }
+
+  function updateNavigation() {
+    for (const button of areaButtons) {
+      const area = button.dataset.area;
+      const started = area === 'capability' ? capabilityStarted() : area === 'problem' && problemStarted();
+      button.dataset.started = String(started);
+      button.setAttribute('aria-description', started ? 'Started' : 'No saved work');
+      button.setAttribute('aria-pressed', String(activeArea === area));
+    }
+  }
+
+  function resetProject() {
+    inputDrafts.clear();
+    activeArea = problemStarted() ? 'problem' : capabilityStarted() ? 'capability' : null;
+  }
 
   function element(tag, content, className) {
     const node = document.createElement(tag);
@@ -92,20 +124,34 @@
   }
 
   function render() {
-    const state = diagnosticState.workflow;
-    workspace.hidden = !state;
-    intake.hidden = !state || !!state.brief;
-    capabilityWorkspace.hidden = !!state;
+    const state = problemState();
+    const isProblem = activeArea === 'problem';
+    const isCapability = activeArea === 'capability';
+    const isPending = !!activeArea && !isProblem && !isCapability;
+    updateNavigation();
+    workspace.hidden = !isProblem;
+    intake.hidden = !isProblem || !!state.brief;
+    capabilityWorkspace.hidden = !isCapability;
+    promptForm.hidden = !isProblem && !isCapability;
+    pendingArea.hidden = !isPending;
     resize?.disconnect();
-    if (!state) {
-      if (wasOpen) {
-        promptField.placeholder = 'Describe the business you want to model.';
-        renderOverview();
-      }
-      wasOpen = false;
+    if (isCapability) {
+      promptField.placeholder = 'Describe the business you want to model.';
       return false;
     }
-    wasOpen = true;
+    diagnosticSummary.hidden = true;
+    rootForm.hidden = true;
+    modelForm.hidden = true;
+    byId('overview-viewport').replaceChildren();
+    byId('overview-viewport').style.height = '';
+    if (!isProblem) {
+      pendingArea.replaceChildren();
+      if (isPending) {
+        const label = areaButtons.find(button => button.dataset.area === activeArea)?.textContent;
+        pendingArea.append(element('h2', label), element('p', 'This area is not available yet.'));
+      }
+      return true;
+    }
     intake.textContent = question;
     promptField.placeholder = 'Describe the workflow or suggest a correction…';
     diagnosticSummary.hidden = true;
@@ -120,7 +166,7 @@
       const confirmed = state.confirmedRevision === state.revision;
       header.append(element('p', (confirmed ? 'Confirmed' : 'Draft') + ' · Revision ' + state.revision));
     }
-    const lastReply = diagnosticState.turns.findLast(turn => turn.speaker === 'Athena');
+    const lastReply = state.turns?.findLast(turn => turn.speaker === 'Athena');
     if (lastReply) header.append(element('p', lastReply.message, 'workflow-reply'));
     workspace.append(header);
     if (state.diagram) {
@@ -135,8 +181,8 @@
         confirm.type = 'button';
         confirm.disabled = requesting;
         confirm.addEventListener('click', () => {
-          if (requesting || diagnosticState.workflow !== state) return;
-          if (saveDiagnostic({ ...diagnosticState, workflow: { ...state, confirmedRevision: state.revision } })) render();
+          if (requesting || diagnosticState.problemSituation !== state) return;
+          if (saveDiagnostic({ ...diagnosticState, problemSituation: { ...state, confirmedRevision: state.revision } })) render();
         });
         actions.append(confirm);
         workspace.append(actions);
@@ -145,10 +191,10 @@
       byId('overview-viewport').replaceChildren();
       byId('overview-viewport').style.height = '';
     }
-    if (diagnosticState.turns.length) {
+    if (state.turns?.length) {
       const history = element('details', '', 'workflow-notes');
       history.append(element('summary', 'Full conversation'));
-      for (const turn of diagnosticState.turns) history.append(element('p', turn.speaker + ': ' + turn.message));
+      for (const turn of state.turns) history.append(element('p', turn.speaker + ': ' + turn.message));
       workspace.append(history);
     }
     return true;
@@ -163,7 +209,7 @@
     }
 
     const previous = diagnosticState;
-    const state = previous.workflow;
+    const state = problemState();
     requesting = true;
     const pending = promptField.value;
     promptField.value = '';
@@ -176,7 +222,7 @@
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Athena-Access-Code': accessField.value },
         body: JSON.stringify({ phase: 'workflow', message, context: {
-          brief: state.brief || message, turns: previous.turns, diagram: state.diagram
+          brief: state.brief || message, turns: state.turns ?? [], diagram: state.diagram
         } })
       });
       const result = await response.json();
@@ -184,10 +230,10 @@
       if (typeof result.reply !== 'string' || !result.reply.trim()) throw new Error('Athena returned an empty response.');
       const diagram = result.workflow ? validateDiagram(result.workflow) : null;
       const changed = diagram && JSON.stringify(diagram) !== JSON.stringify(state.diagram);
-      const workflow = { ...state, brief: state.brief || message,
-        ...(changed ? { diagram, revision: state.revision + 1, confirmedRevision: null } : {}) };
-      saved = saveDiagnostic({ ...previous, workflow, turns: [...previous.turns,
-        { speaker: 'You', message }, { speaker: 'Athena', message: result.reply, phase: 'workflow' }] });
+      const problemSituation = { ...state, brief: state.brief || message,
+        ...(changed ? { diagram, revision: state.revision + 1, confirmedRevision: null } : {}),
+        turns: [...(state.turns ?? []), { speaker: 'You', message }, { speaker: 'Athena', message: result.reply }] };
+      saved = saveDiagnostic({ ...previous, problemSituation });
       if (saved) banner.textContent = '';
     } catch (error) {
       banner.textContent = error.message;
@@ -206,9 +252,36 @@
         (state.diagram === null && state.revision !== 0)) {
       throw new Error('The saved workflow record is invalid.');
     }
+    if (state.turns !== undefined && (!Array.isArray(state.turns) || !state.turns.every(turn =>
+      typeof turn?.speaker === 'string' && typeof turn.message === 'string'))) {
+      throw new Error('The saved workflow conversation is invalid.');
+    }
     if (state.diagram !== null) validateDiagram(state.diagram);
   }
 
-  window.athenaWorkflow = { render, send, validateSaved };
-  render();
+  for (const button of areaButtons) {
+    button.addEventListener('click', () => {
+      if (requesting || !editor.hidden || activeArea === button.dataset.area) return;
+      if (activeArea === 'capability' && !saveDiagnostic({
+        ...diagnosticState,
+        root: rootForm.hidden ? diagnosticState.root : currentRoot(),
+        draft: currentDraft()
+      })) return;
+      if (activeArea) inputDrafts.set(activeArea, promptField.value);
+      activeArea = button.dataset.area;
+      promptField.value = inputDrafts.get(activeArea) ?? '';
+      banner.textContent = '';
+      renderDiagnostic();
+      if (activeArea === 'capability') renderOverview();
+    });
+  }
+
+  window.athenaWorkflow = {
+    render, send, validateSaved, resetProject, updateNavigation,
+    capabilitySelected: () => activeArea === 'capability',
+    problemSelected: () => activeArea === 'problem'
+  };
+  resetProject();
+  renderDiagnostic();
+  if (activeArea === 'capability') renderOverview();
 })();

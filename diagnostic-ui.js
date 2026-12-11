@@ -285,8 +285,8 @@ modelForm.addEventListener('submit', event => {
 promptForm.addEventListener('submit', async event => {
   event.preventDefault();
   if (requesting) return;
-  if (diagnosticState.workflow && window.athenaWorkflow) {
-    await window.athenaWorkflow.send();
+  if (window.athenaWorkflow && !window.athenaWorkflow.capabilitySelected()) {
+    if (window.athenaWorkflow.problemSelected()) await window.athenaWorkflow.send();
     return;
   }
   const message = promptField.value.trim();

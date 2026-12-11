@@ -40,7 +40,13 @@
 #diagnostic-history .transcript{margin:12px 0 0}
 @media(min-width:801px){.shell{grid-template-columns:minmax(235px,300px) minmax(0,1fr)}}
 #workflow-workspace .workflow-top{padding:24px;border-bottom:1px solid #dce0eb}
-#project-type-row[hidden]{display:none}
+#project-areas{display:flex;gap:6px;padding:7px 24px;background:#e6ebf5;border-bottom:1px solid #c3cee2;overflow-x:auto}
+#project-areas button{white-space:nowrap;border-color:transparent;background:transparent;padding:6px 10px}
+#project-areas button[data-started="true"]{background:#dbeee4;color:#155638}
+#project-areas button[aria-pressed="true"]{border-color:#5b3aa4;box-shadow:inset 0 -2px #5b3aa4;font-weight:650}
+#pending-area h2{margin:0 0 8px}
+#diagnostic-prompt[hidden]{display:none}
+.shell{min-height:calc(100vh - 118px)}
 #workflow-intake{margin-bottom:14px}
 .workflow-top h2{margin:0 0 6px}
 .workflow-top p{white-space:pre-wrap}
@@ -70,7 +76,7 @@ header #save-project-status{min-width:0;overflow-wrap:anywhere;color:#d5ddf0;fon
 .location-row input{min-width:0}
 .location-row button{min-width:44px;font-weight:700}
 @media(min-width:801px){
-  .workspace-sidebar{display:grid;grid-template-rows:minmax(0,3fr) minmax(0,2fr);height:calc(100dvh - 76px);min-height:480px;position:sticky;top:0}
+  .workspace-sidebar{display:grid;grid-template-rows:minmax(0,3fr) minmax(0,2fr);height:calc(100dvh - 118px);min-height:480px;position:sticky;top:0}
   .workspace-sidebar #diagnostic{display:flex;flex-direction:column;overflow:auto}
   .workspace-sidebar #diagnostic .transcript{flex:1 1 auto;min-height:0;max-height:none}
   .workspace-sidebar #diagnostic form{flex-shrink:0}
@@ -99,6 +105,7 @@ header #save-project-status{min-width:0;overflow-wrap:anywhere;color:#d5ddf0;fon
 </head>
 <body>
 <header><span class="mark" aria-hidden="true">◆</span><strong>Obsidian Athena</strong><nav aria-label="Main menu"><button id="save-project" type="button">Save</button><button id="open-settings" type="button" aria-haspopup="dialog">Project</button></nav><p id="save-project-status" role="status"></p></header>
+<nav id="project-areas" aria-label="Project areas"><button type="button" data-area="capability" aria-pressed="false">Capability</button><button type="button" data-area="problem" aria-pressed="false">Problem Situation</button><button type="button" data-area="use-case" aria-pressed="false">Use Case</button><button type="button" data-area="workflow" aria-pressed="false">Work Flow</button><button type="button" data-area="information" aria-pressed="false">Information</button><button type="button" data-area="component" aria-pressed="false">Component</button><button type="button" data-area="messaging" aria-pressed="false">Messaging</button></nav>
 <div class="shell">
 <aside class="workspace-sidebar">
 <section id="diagnostic" aria-labelledby="diagnostic-heading">
@@ -116,6 +123,7 @@ header #save-project-status{min-width:0;overflow-wrap:anywhere;color:#d5ddf0;fon
 </section>
 </aside>
 <main id="model">
+<section id="pending-area" class="panel diagnostic" hidden></section>
 <section id="workflow-workspace" class="panel" aria-labelledby="workflow-title" hidden></section>
 <div class="diagnostic-results">
 <section class="panel diagnostic diagnostic-summary" id="diagnostic-summary" aria-labelledby="diagnostic-summary-title" hidden>
@@ -315,11 +323,6 @@ render();
 <div class="storage-actions"><button id="new-project" type="button">New</button><button id="open-project" type="button">Open project</button></div>
 <form id="project-settings-form">
 <label>AI access code<input id="diagnostic-code" type="password" maxlength="256" autocomplete="off"></label>
-<label id="project-type-row" hidden>Start with
-<select id="project-type">
-<option value="diagnostic">Diagnostic</option>
-<option value="workflow">Problem Situation</option>
-</select></label>
 <label>Project name<input id="project-name" maxlength="120" required></label>
 <label for="storage-location">Project location</label>
 <div class="location-row">
@@ -339,9 +342,9 @@ render();
 <button id="folder-save-current" class="primary" value="save">Save current project here</button>
 </form>
 </dialog>
-<script src="diagnostic-ui.js"></script>
-<script src="project-storage.js"></script>
+<script src="diagnostic-ui.js?v=project-areas"></script>
+<script src="project-storage.js?v=project-areas"></script>
 <script src="capability-canvas.js"></script>
-<script src="workflow-discovery.js"></script>
+<script src="workflow-discovery.js?v=project-areas"></script>
 </body>
 </html>

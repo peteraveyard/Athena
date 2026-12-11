@@ -63,6 +63,7 @@ function validateDocument(value) {
     throw new Error('The selected folder contains an unreadable Athena project file.');
   }
   if (diagnostic.workflow !== undefined) window.athenaWorkflow?.validateSaved(diagnostic.workflow);
+  if (diagnostic.problemSituation !== undefined) window.athenaWorkflow?.validateSaved(diagnostic.problemSituation);
   return value;
 }
 
@@ -167,7 +168,12 @@ function reflectProject() {
   if (showingDiagnosticModel || showingManualModel) byId('view-original-model').click();
   showingManualModel = false;
   const project = activeProject();
-  diagnosticState = project.diagnostic;
+  const { workflow, ...diagnostic } = project.diagnostic;
+  diagnosticState = workflow && !diagnostic.problemSituation
+    ? { ...diagnostic, turns: diagnostic.root ? diagnostic.turns : [],
+        problemSituation: { ...workflow, turns: diagnostic.turns } }
+    : diagnostic;
+  window.athenaWorkflow?.resetProject();
   refiningRoot = false;
   diagnosticHistory.open = false;
   renderDiagnostic();
@@ -217,6 +223,7 @@ function saveProject(changes) {
   if (JSON.stringify(documentFor(next)) === JSON.stringify(documentFor(project))) return;
   putProject({ ...next, revision: crypto.randomUUID() });
   renderLocation();
+  window.athenaWorkflow?.updateNavigation();
   if (!choosing) syncProject();
 }
 
@@ -279,6 +286,7 @@ function saveOnBlur() {
 function isEmptyProject({ diagnostic, manualCapabilities }) {
   return !diagnostic.turns.length && !diagnostic.root &&
     !diagnostic.draft?.length && !diagnostic.approved?.length &&
+    !(diagnostic.problemSituation ?? diagnostic.workflow)?.brief &&
     !manualCapabilities?.length;
 }
 
@@ -307,7 +315,6 @@ async function openFolderProject(handle, existing) {
   putProject({ ...existing, folder: { name: handle.name, syncedRevision: existing.revision } }, existing.id);
   folderHandle = handle;
   newProjectDraft = null;
-  byId('project-type-row').hidden = true;
   promptField.value = '';
   banner.textContent = '';
   saveMessage.textContent = '';
@@ -423,7 +430,7 @@ saveButton.addEventListener('click', async () => {
       throw new Error('The project file changed or moved. Your browser copy is still saved.');
     }
     if (!project.diagnostic.root?.definition) {
-      saveMessage.textContent = project.diagnostic.workflow ? 'Workflow project saved to ' + handle.name + '.'
+      saveMessage.textContent = (project.diagnostic.problemSituation ?? project.diagnostic.workflow) ? 'Workflow project saved to ' + handle.name + '.'
         : 'Project saved. Add a Root Definition to save it as a separate file.';
       return;
     }
@@ -448,8 +455,7 @@ async function createProject() {
   await queue.catch(() => {});
   const next = {
     id, name, revision, manualCapabilities: [],
-    diagnostic: { turns: [], root: null, rootApproved: false, draft: null, approved: null,
-      ...(byId('project-type').value === 'workflow' ? { workflow: { brief: '', revision: 0, diagram: null, confirmedRevision: null } } : {}) }
+    diagnostic: { turns: [], root: null, rootApproved: false, draft: null, approved: null }
   };
   const existing = await readFolderProject(handle);
   if (existing && (existing.id !== id || existing.revision !== revision)) {
@@ -460,7 +466,6 @@ async function createProject() {
   putProject({ ...next, folder: { name: handle.name, syncedRevision: revision } }, id);
   folderHandle = handle;
   newProjectDraft = null;
-  byId('project-type-row').hidden = true;
   promptField.value = '';
   banner.textContent = '';
   saveMessage.textContent = '';
@@ -480,8 +485,6 @@ byId('new-project').addEventListener('click', () => {
   })) return;
   newProjectDraft = { id: crypto.randomUUID(), revision: crypto.randomUUID(), handle: null };
   projectName.value = '';
-  byId('project-type').value = 'diagnostic';
-  byId('project-type-row').hidden = false;
   renderLocation();
   storageMessage.textContent = '';
   projectName.focus();
@@ -503,7 +506,6 @@ settings.addEventListener('cancel', event => { if (choosing || creating) event.p
 settings.addEventListener('close', () => {
   if (!newProjectDraft) return;
   newProjectDraft = null;
-  byId('project-type-row').hidden = true;
   projectName.value = activeProject().name;
   storageMessage.textContent = '';
   renderLocation();
