@@ -128,13 +128,13 @@
     return node;
   }
 
-  function validateDiagram(diagram) {
+  function validateDiagram(diagram, maxSteps = 12, maxEdges = 36) {
     const { title, steps, edges, exclusions, openDecisions } = diagram ?? {};
     if (typeof title !== 'string' || !title.trim() || !Array.isArray(steps) ||
-        steps.length < 4 || steps.length > 12 ||
+        steps.length < 4 || steps.length > maxSteps ||
         !steps.every(step => typeof step?.label === 'string' && step.label.trim() &&
           typeof step.role === 'string' && ['activity', 'decision', 'outcome'].includes(step.kind)) ||
-        !Array.isArray(edges) || edges.length > 36 ||
+        !Array.isArray(edges) || edges.length > maxEdges ||
         !edges.every(edge => Number.isInteger(edge?.from) && Number.isInteger(edge.to) &&
           edge.from >= 1 && edge.to > edge.from && edge.to <= steps.length && typeof edge.label === 'string') ||
         !steps.slice(1).every((_, index) => edges.some(edge => edge.to === index + 2)) ||
@@ -1048,7 +1048,7 @@
     section.append(element('h3', 'Expanded workflow · ' + (expansion.verified ? 'Verified' : 'Draft'), 'workflow-expansion-heading'));
     if (expansion.updatedAt && !expansion.decisionsPending) {
       const status = element('p', expansion.diagramChanged
-        ? 'Diagram and business rules updated and saved.'
+        ? (expansion.handoffEdited ? 'Diagram connection updated and saved.' : 'Diagram and business rules updated and saved.')
         : 'Review saved. The diagram steps and connections stayed the same.', 'workflow-expansion-status');
       status.setAttribute('role', 'status');
       section.append(status);
@@ -1085,7 +1085,9 @@
   }
 
   function acceptanceReviewSource(expansion) {
-    return JSON.stringify([expansion.source, expansion.criteria]);
+    const source = [expansion.source, expansion.criteria];
+    if (expansion.handoffEdited) source.push(expansion.workflow.edges);
+    return JSON.stringify(source);
   }
 
   function acceptanceCriteriaApproved(state, expansion) {
@@ -1601,16 +1603,59 @@
     return true;
   }
 
+  function rewireHandoff(diagram, message, expanded = false) {
+    const words = decisionKey(message);
+    const command = words.match(/\b(?:pass control|wire|rewire|connect|redirect|route|link)\b(.*?)\bto\b\s+(.+)$/);
+    if (!command) return null;
+    const before = words.slice(0, command.index) + ' ' + command[1];
+    const after = command[2].split(/\b(?:instead of|rather than|without going through|bypassing)\b/, 1)[0];
+    const find = text => diagram.steps.flatMap((step, index) =>
+      (' ' + text.trim() + ' ').includes(' ' + decisionKey(step.label) + ' ') ? [index + 1] : []);
+    const sources = find(before), targets = find(after);
+    if (sources.length !== 1 || targets.length !== 1) return null;
+    const [from] = sources, [to] = targets;
+    const fromName = diagram.steps[from - 1].label, toName = diagram.steps[to - 1].label;
+    const outgoing = diagram.edges.filter(edge => edge.from === from);
+    if (outgoing.length !== 1) {
+      return { reply: '“' + fromName + '” does not have one outgoing connection to replace.' };
+    }
+    if (outgoing[0].to === to) return { reply: 'The diagram already connects “' + fromName + '” to “' + toName + '”.' };
+    const edges = diagram.edges.map(edge => edge.from === from ? { ...edge, to } : edge);
+    try {
+      validateDiagram({ ...diagram, edges }, expanded ? 24 : 12, expanded ? 72 : 36);
+    } catch {
+      return { reply: 'That connection would leave a step disconnected or create an unsupported loop.' };
+    }
+    return { diagram: { ...diagram, edges }, reply: 'Updated the diagram: “' + fromName + '” now goes directly to “' + toName + '”.' };
+  }
+
   async function send() {
     const message = promptField.value.trim();
     if (!message || requesting) return;
+    const state = problemState();
+    const expansion = currentExpansion(state);
+    const displayed = expansion?.workflow ?? state.diagram;
+    const handoff = displayed && rewireHandoff(displayed, message, !!expansion);
+    if (handoff) {
+      if (handoff.diagram) {
+        const changes = expansion
+          ? { expansion: { ...expansion, workflow: handoff.diagram, verified: false,
+              handoffEdited: true, updatedAt: new Date().toISOString(), diagramChanged: true } }
+          : { diagram: handoff.diagram, revision: state.revision + 1, confirmedRevision: null };
+        const turns = [...(state.turns ?? []), { speaker: 'You', message }, { speaker: 'Athena', message: handoff.reply }];
+        if (!saveProblem({ ...state, ...changes, turns })) return;
+        promptField.value = '';
+        render();
+      }
+      banner.textContent = handoff.reply;
+      return;
+    }
     if (!accessField.value) {
       banner.textContent = 'Open Project and enter your AI access code. Your message is still here.';
       return;
     }
 
     const previous = diagnosticState;
-    const state = problemState();
     requesting = true;
     const pending = promptField.value;
     promptField.value = '';
