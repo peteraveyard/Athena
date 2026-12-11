@@ -1391,6 +1391,95 @@
     return panel;
   }
 
+  function planWorkflowRoutes(edges, ranks) {
+    const gaps = Array(Math.max(...ranks)).fill(0);
+    let left = 0, right = 0;
+    const tracks = edges.map(edge => {
+      const first = ranks[edge.from - 1];
+      const last = ranks[edge.to - 1] - 1;
+      const exit = gaps[first]++;
+      if (first === last) return { first, last, exit, entry: exit, gutter: null };
+      const side = left <= right ? 'left' : 'right';
+      const lane = side === 'left' ? left++ : right++;
+      return { first, last, exit, entry: gaps[last]++, gutter: { side, lane } };
+    });
+    return { tracks, gaps, left, right };
+  }
+
+  function workflowRoutes(diagram, boxes, ranks, plan, width) {
+    const rowTop = Array(Math.max(...ranks) + 1).fill(Infinity);
+    const rowBottom = rowTop.map(() => -Infinity);
+    boxes.forEach((box, index) => {
+      const rank = ranks[index];
+      rowTop[rank] = Math.min(rowTop[rank], box.top);
+      rowBottom[rank] = Math.max(rowBottom[rank], box.bottom);
+    });
+    const used = plan.gaps.map(() => []);
+    function trackX(box, gap, preferred, allowed) {
+      const taken = used[gap];
+      const low = box.left + Math.min(4, box.width / 4);
+      const high = box.left + box.width - Math.min(4, box.width / 4);
+      const available = x => x >= low && x <= high && taken.every(port => port === allowed || Math.abs(port - x) >= 4);
+      let x = preferred;
+      if (!available(x)) {
+        for (let offset = 4; offset < box.width; offset += 4) {
+          if (available(preferred + offset)) { x = preferred + offset; break; }
+          if (available(preferred - offset)) { x = preferred - offset; break; }
+        }
+      }
+      if (!available(x)) {
+        while (taken.includes(x) && x !== allowed) x += 0.01;
+      }
+      taken.push(x);
+      return x;
+    }
+    const ports = (edge, index, key) => {
+      const match = diagram.edges.filter(item => item[key] === edge[key]);
+      return (match.indexOf(diagram.edges[index]) + 1) / (match.length + 1);
+    };
+    const laneY = (rank, lane) => rowBottom[rank] +
+      (rowTop[rank + 1] - rowBottom[rank]) * (lane + 1) / (plan.gaps[rank] + 1);
+
+    return diagram.edges.map((edge, index) => {
+      const { first, last, exit, entry, gutter } = plan.tracks[index];
+      const from = boxes[edge.from - 1], to = boxes[edge.to - 1];
+      const x1 = trackX(from, first, from.left + from.width * ports(edge, index, 'from'));
+      const x2 = trackX(to, last, to.left + to.width * ports(edge, index, 'to'), gutter ? undefined : x1);
+      const y1 = laneY(first, exit), y2 = laneY(last, entry);
+      const x = gutter && (gutter.side === 'left' ? 12 + gutter.lane * 14 : width - 12 - gutter.lane * 14);
+      const points = [[x1, from.bottom], [x1, y1]];
+      if (gutter) points.push([x, y1], [x, y2]);
+      points.push([x2, y2], [x2, to.top]);
+      return { points, labelX: gutter ? (x + x1) / 2 : (x1 + x2) / 2, labelY: y1, x2, bottom: to.top };
+    });
+  }
+
+  function workflowRoutePath(route, routes) {
+    const commands = [];
+    for (let index = 1; index < route.points.length; index++) {
+      const [x1, y1] = route.points[index - 1], [x2, y2] = route.points[index];
+      if (x1 === x2 && y1 === y2) continue;
+      if (!routes || y1 !== y2) {
+        commands.push('M ' + x1 + ' ' + y1 + ' L ' + x2 + ' ' + y2);
+        continue;
+      }
+      const left = Math.min(x1, x2), right = Math.max(x1, x2);
+      const crossings = routes.flatMap(other => other === route ? [] :
+        other.points.slice(1).flatMap(([x, y], n) => {
+          const [previousX, previousY] = other.points[n];
+          return x === previousX && x - left > 5 && right - x > 5 &&
+            y1 > Math.min(y, previousY) && y1 < Math.max(y, previousY) ? [x] : [];
+        })).sort((a, b) => a - b);
+      let cursor = left;
+      for (const x of crossings) {
+        if (x - 4 > cursor) commands.push('M ' + cursor + ' ' + y1 + ' H ' + (x - 4));
+        cursor = Math.max(cursor, x + 4);
+      }
+      commands.push('M ' + cursor + ' ' + y1 + ' H ' + right);
+    }
+    return commands.join(' ');
+  }
+
   function diagramView(record, label, state, expansion) {
     const view = element('div');
     const tools = element('div', '', 'workflow-edit-tools');
@@ -1576,7 +1665,18 @@
         ranks[edge.to - 1] = Math.max(ranks[edge.to - 1], ranks[index] + 1);
       }
     }
-    const rows = Array.from({ length: Math.max(...ranks) + 1 }, () => element('div', '', 'workflow-rank'));
+    const plan = planWorkflowRoutes(diagram.edges, ranks);
+    const rows = Array.from({ length: Math.max(...ranks) + 1 }, (_, rank) => {
+      const row = element('div', '', 'workflow-rank');
+      if (plan.gaps[rank]) row.style.marginBottom = Math.max(52, plan.gaps[rank] * 28 + 24) + 'px';
+      return row;
+    });
+    const leftPadding = 26 + plan.left * 14;
+    const rightPadding = 26 + plan.right * 14;
+    frame.style.paddingLeft = leftPadding + 'px';
+    frame.style.paddingRight = rightPadding + 'px';
+    const widestRow = Math.max(...rows.map((_, rank) => ranks.filter(value => value === rank).length));
+    frame.style.minWidth = leftPadding + rightPadding + widestRow * 130 + (widestRow - 1) * 18 + 'px';
     const nodes = diagram.steps.map((step, index) => {
       const boundary = step.kind === 'start' || step.kind === 'end';
       const node = element('div', boundary && step.kind === 'end' ? '×' : '', boundary
@@ -1644,30 +1744,25 @@
     }) : [];
     function draw() {
       const bounds = frame.getBoundingClientRect();
+      const boxes = nodes.map(node => {
+        const box = node.getBoundingClientRect();
+        return { left: box.left - bounds.left, top: box.top - bounds.top, bottom: box.bottom - bounds.top, width: box.width };
+      });
+      const routes = workflowRoutes(diagram, boxes, ranks, plan, bounds.width);
       links.replaceChildren();
       for (const [index, edge] of diagram.edges.entries()) {
-        const start = nodes[edge.from - 1].getBoundingClientRect();
-        const end = nodes[edge.to - 1].getBoundingClientRect();
-        const outgoing = record.edges.filter(item => item.from + 1 === edge.from);
-        const outgoingIndex = outgoing.indexOf(record.edges[index - 1]);
-        const x1 = start.left + start.width * (outgoingIndex < 0 ? 0.5 : (outgoingIndex + 1) / (outgoing.length + 1)) - bounds.left;
-        const y1 = start.bottom - bounds.top;
-        const incoming = record.edges.filter(item => item.to + 1 === edge.to);
+        const route = routes[index];
+        const { x2, bottom: y2, labelX, labelY } = route;
         const edgeIndex = index - 1;
-        const position = incoming.indexOf(record.edges[edgeIndex]);
-        const x2 = end.left + end.width * (position < 0 ? 0.5 : (position + 1) / (incoming.length + 1)) - bounds.left;
-        const y2 = end.top - bounds.top;
-        const mid = (y1 + y2) / 2;
         const handle = endHandles[edgeIndex];
         if (handle) {
           handle.style.left = x2 + 'px';
           handle.style.top = y2 - 12 + 'px';
         }
-        const line = 'M ' + x1 + ' ' + y1 + ' V ' + mid + ' H ' + x2 + ' V ' + y2;
-        links.append(svgElement('path', { d: line +
+        links.append(svgElement('path', { d: workflowRoutePath(route, routes) +
           ' M ' + (x2 - 4) + ' ' + (y2 - 5) + ' L ' + x2 + ' ' + y2 + ' L ' + (x2 + 4) + ' ' + (y2 - 5) }));
         if (handle && !requesting) {
-          const hit = svgElement('path', { d: line, class: 'workflow-line-hit' });
+          const hit = svgElement('path', { d: workflowRoutePath(route), class: 'workflow-line-hit' });
           hit.addEventListener('click', event => {
             event.stopPropagation();
             openLineMenu(edgeIndex, event.clientX - bounds.left, event.clientY - bounds.top, handle);
@@ -1675,12 +1770,12 @@
           links.append(hit);
         }
         if (edge.label) {
-          const label = svgElement('text', { x: (x1 + x2) / 2 + 6, y: mid - 5, 'text-anchor': 'middle' });
+          const label = svgElement('text', { x: labelX, y: labelY - 6, 'text-anchor': 'middle' });
           label.textContent = edge.label;
           links.append(label);
         }
         if (edge.comment) {
-          const comment = svgElement('text', { x: (x1 + x2) / 2 + 6, y: mid + 13, 'text-anchor': 'middle' });
+          const comment = svgElement('text', { x: labelX, y: labelY + 13, 'text-anchor': 'middle' });
           comment.textContent = edge.comment;
           links.append(comment);
         }
@@ -1689,7 +1784,9 @@
     }
     resize = new ResizeObserver(draw);
     resize.observe(frame);
-    view.append(frame);
+    const viewport = element('div', '', 'workflow-diagram-viewport');
+    viewport.append(frame);
+    view.append(viewport);
     return view;
   }
 

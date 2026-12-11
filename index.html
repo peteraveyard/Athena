@@ -229,6 +229,8 @@ header #project-areas button[aria-pressed="true"]{border-color:#a78bec}
 .workflow-line-menu[hidden]{display:none}
 .workflow-line-menu button:not(.primary){text-align:left;background:#fff;color:#172239}
 .workflow-line-menu [role=status]:empty{display:none}
+.workflow-diagram-viewport{overflow-x:auto}
+.workflow-diagram-viewport .workflow-diagram{gap:0}
 </style>
 </head>
 <body>
@@ -491,6 +493,6 @@ render();
 <script src="diagnostic-ui.js?v=project-areas"></script>
 <script src="project-storage.js?v=linked-capability"></script>
 <script src="capability-canvas.js?v=use-case-drilldown"></script>
-<script src="workflow-discovery.js?v=workflow-line-menu"></script>
+<script src="workflow-discovery.js?v=workflow-route-tracks"></script>
 </body>
 </html>

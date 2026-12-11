@@ -103,7 +103,7 @@ function normalizeWorkflow(diagram, maxSteps = 12, maxEdges = 36) {
     const key = from + ':' + to;
     const existing = pairs.get(key);
     if (!existing) pairs.set(key, { ...edge, from, to });
-    else if (typeof edge.label === 'string' && edge.label && !String(existing.label ?? '').split(' / ').includes(edge.label)) {
+    else if (edge.label && !existing.label.split(' / ').includes(edge.label)) {
       existing.label = existing.label ? existing.label + ' / ' + edge.label : edge.label;
     }
   }
