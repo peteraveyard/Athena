@@ -1480,9 +1480,76 @@
     return commands.join(' ');
   }
 
+  function routeAroundActivities(start, end, obstacles, width, height) {
+    const xs = [...new Set([8, width - 8, start[0], end[0], ...obstacles.flatMap(box => [box.left, box.right])])].sort((a, b) => a - b);
+    const ys = [...new Set([8, height - 8, start[1], end[1], ...obstacles.flatMap(box => [box.top, box.bottom])])].sort((a, b) => a - b);
+    const columns = xs.length;
+    const indexOf = ([x, y]) => ys.indexOf(y) * columns + xs.indexOf(x);
+    const startIndex = indexOf(start), endIndex = indexOf(end);
+    const previous = new Int32Array(xs.length * ys.length).fill(-1);
+    const queue = [startIndex];
+    previous[startIndex] = startIndex;
+    for (let cursor = 0; cursor < queue.length && previous[endIndex] === -1; cursor++) {
+      const index = queue[cursor];
+      const col = index % columns, row = Math.floor(index / columns);
+      for (const [c, r] of [[col, row + 1], [col - 1, row], [col + 1, row], [col, row - 1]]) {
+        if (c < 0 || c >= columns || r < 0 || r >= ys.length) continue;
+        const next = r * columns + c;
+        if (previous[next] !== -1) continue;
+        const x = xs[col], y = ys[row], nextX = xs[c], nextY = ys[r];
+        const blocked = obstacles.some(box => x === nextX
+          ? x > box.left && x < box.right && Math.max(y, nextY) > box.top && Math.min(y, nextY) < box.bottom
+          : y > box.top && y < box.bottom && Math.max(x, nextX) > box.left && Math.min(x, nextX) < box.right);
+        if (blocked) continue;
+        previous[next] = index;
+        queue.push(next);
+      }
+    }
+    if (previous[endIndex] === -1) return null;
+    const path = [];
+    for (let index = endIndex;; index = previous[index]) {
+      path.push([xs[index % columns], ys[Math.floor(index / columns)]]);
+      if (index === startIndex) break;
+    }
+    return path.reverse().filter(([x, y], index, all) => !index || index === all.length - 1 ||
+      !((all[index - 1][0] === x && all[index + 1][0] === x) || (all[index - 1][1] === y && all[index + 1][1] === y)));
+  }
+
+  function manualWorkflowRoutes(routes, boxes, width, height, bends) {
+    const obstacles = boxes.map(box => ({ left: box.left - 8, right: box.left + box.width + 8,
+      top: box.top - 8, bottom: box.bottom + 8 }));
+    return routes.map((route, index) => {
+      const first = route.points[0], last = route.points.at(-1);
+      const start = [first[0], first[1] + 9], end = [last[0], last[1] - 9];
+      const bend = bends[index - 1];
+      let middle;
+      if (bend) {
+        const toBend = routeAroundActivities(start, bend, obstacles, width, height);
+        const fromBend = routeAroundActivities(bend, end, obstacles, width, height);
+        if (toBend && fromBend) middle = [...toBend, ...fromBend.slice(1)];
+      }
+      middle ??= routeAroundActivities(start, end, obstacles, width, height);
+      if (!middle) return route;
+      const points = [first, ...middle, last];
+      const [labelX, labelY] = bend ?? middle[Math.floor(middle.length / 2)];
+      return { ...route, points, labelX, labelY };
+    });
+  }
+
+  function workflowLayoutKey(diagram) {
+    return JSON.stringify([diagram.steps.map(step => [step.role, step.label]),
+      diagram.edges.map(({ from, to }) => [from, to])]);
+  }
+
   function diagramView(record, label, state, expansion) {
     const view = element('div');
     const tools = element('div', '', 'workflow-edit-tools');
+    const layoutType = expansion ? 'expanded' : 'blueSky';
+    const layoutKey = workflowLayoutKey(record);
+    const savedLayout = state.workflowLayouts?.[layoutType];
+    const matchingLayout = savedLayout?.key === layoutKey ? savedLayout : null;
+    const positions = { ...matchingLayout?.positions };
+    const bends = { ...matchingLayout?.bends };
     const toggle = taskAction(editingWorkflow ? 'Done editing' : 'Edit diagram', () => {
       editingWorkflow = !editingWorkflow;
       render();
@@ -1493,9 +1560,16 @@
     tools.append(toggle);
     const remove = taskAction('Delete connection', deleteSelectedConnection);
     remove.disabled = true;
-    if (editingWorkflow) tools.append(remove);
+    if (editingWorkflow) {
+      tools.append(remove);
+      if (matchingLayout) tools.append(taskAction('Reset layout', () => {
+        const layouts = { ...state.workflowLayouts };
+        delete layouts[layoutType];
+        if (saveProblem({ ...state, workflowLayouts: layouts })) render();
+      }));
+    }
     const status = element('p', editingWorkflow
-      ? 'Click activity text to edit it. Drag a + to add a connection, drag an arrow handle to move it, or click a line for its options.' : '');
+      ? 'Drag a grip to move an activity or bend a line. Click text to edit it, drag a + to add a line, or drag an arrow end to reconnect it.' : '');
     status.setAttribute('role', 'status');
     tools.append(status);
     view.append(tools);
@@ -1659,6 +1733,57 @@
       });
       return handle;
     }
+    let pendingDraw = 0;
+    function requestDraw() {
+      if (pendingDraw) return;
+      pendingDraw = requestAnimationFrame(() => {
+        pendingDraw = 0;
+        if (frame.isConnected) draw();
+      });
+    }
+
+    function persistLayout() {
+      const latest = problemState();
+      if (requesting || latest !== state) return;
+      const layout = { key: layoutKey, width: frame.offsetWidth, positions, bends };
+      const workflowLayouts = { ...latest.workflowLayouts, [layoutType]: layout };
+      if (saveProblem({ ...latest, workflowLayouts })) {
+        render();
+        banner.textContent = 'Diagram layout saved.';
+      } else {
+        render();
+      }
+    }
+
+    function layoutHandle(label, className, onDrag, onEnd) {
+      const grip = element('button', '⠿', 'workflow-layout-grip ' + className);
+      grip.type = 'button';
+      grip.title = label;
+      grip.setAttribute('aria-label', label);
+      grip.disabled = requesting;
+      let start;
+      grip.addEventListener('pointerdown', event => {
+        if (event.button !== 0 || requesting) return;
+        event.preventDefault();
+        grip.setPointerCapture(event.pointerId);
+        start = [event.clientX, event.clientY];
+      });
+      grip.addEventListener('pointermove', event => {
+        if (start) onDrag(event.clientX - start[0], event.clientY - start[1], event);
+      });
+      grip.addEventListener('pointerup', event => {
+        if (!start) return;
+        const moved = Math.hypot(event.clientX - start[0], event.clientY - start[1]) > 3;
+        if (moved) onDrag(event.clientX - start[0], event.clientY - start[1], event);
+        start = null;
+        onEnd(moved);
+      });
+      grip.addEventListener('lostpointercapture', () => {
+        if (start) { start = null; onEnd(false); }
+      });
+      return grip;
+    }
+
     const ranks = diagram.steps.map(() => 0);
     for (let index = 0; index < ranks.length; index++) {
       for (const edge of diagram.edges.filter(edge => edge.from === index + 1)) {
@@ -1676,7 +1801,8 @@
     frame.style.paddingLeft = leftPadding + 'px';
     frame.style.paddingRight = rightPadding + 'px';
     const widestRow = Math.max(...rows.map((_, rank) => ranks.filter(value => value === rank).length));
-    frame.style.minWidth = leftPadding + rightPadding + widestRow * 130 + (widestRow - 1) * 18 + 'px';
+    frame.style.minWidth = Math.max(matchingLayout?.width ?? 0,
+      leftPadding + rightPadding + widestRow * 130 + (widestRow - 1) * 18) + 'px';
     const nodes = diagram.steps.map((step, index) => {
       const boundary = step.kind === 'start' || step.kind === 'end';
       const node = element('div', boundary && step.kind === 'end' ? '×' : '', boundary
@@ -1689,6 +1815,11 @@
         return node;
       }
       if (step.role) node.append(element('small', step.role));
+      const original = positions[index];
+      function place(offset) {
+        node.style.transform = offset ? 'translate(' + offset[0] + 'px, ' + offset[1] + 'px)' : '';
+      }
+      place(original);
       if (editingWorkflow) {
         node.dataset.workflowStep = String(index);
         const text = element('button', step.label, 'workflow-edit-label');
@@ -1728,7 +1859,37 @@
             saveEdit({ ...record, steps }, 'Activity wording saved.');
           });
         });
-        node.append(text, connectionHandle('+', 'Add connection from ' + step.label, { from: index }, 'workflow-add-handle'));
+        let validPosition = false;
+        const grip = layoutHandle('Move activity ' + step.label, 'workflow-activity-grip', (dx, dy) => {
+          const offset = [(original?.[0] ?? 0) + dx, (original?.[1] ?? 0) + dy];
+          place(offset);
+          const bounds = frame.getBoundingClientRect(), box = node.getBoundingClientRect();
+          validPosition = box.left >= bounds.left + 12 && box.right <= bounds.right - 12 &&
+            box.top >= bounds.top + 18 && box.bottom <= bounds.bottom - 18 &&
+            [...frame.querySelectorAll('.workflow-step, .workflow-boundary')].every(other => {
+              if (other === node) return true;
+              const rect = other.getBoundingClientRect();
+              return box.right + 20 <= rect.left || box.left >= rect.right + 20 ||
+                box.bottom + 20 <= rect.top || box.top >= rect.bottom + 20;
+            });
+          if (validPosition) positions[index] = offset;
+          else {
+            place(original);
+            if (original) positions[index] = original;
+            else delete positions[index];
+          }
+          requestDraw();
+        }, moved => {
+          if (moved && validPosition) persistLayout();
+          else {
+            place(original);
+            if (original) positions[index] = original;
+            else delete positions[index];
+            if (moved) status.textContent = 'Keep activities inside the canvas and leave space between them.';
+            requestDraw();
+          }
+        });
+        node.append(grip, text, connectionHandle('+', 'Add connection from ' + step.label, { from: index }, 'workflow-add-handle'));
       } else {
         node.append(element('strong', step.label));
       }
@@ -1742,19 +1903,67 @@
       frame.append(handle);
       return handle;
     }) : [];
+    const bendHandles = editingWorkflow ? record.edges.map((edge, index) => {
+      const original = bends[index];
+      let validBend = false;
+      const grip = layoutHandle('Bend connection from ' + record.steps[edge.from - 1].label + ' to ' +
+        record.steps[edge.to - 1].label, 'workflow-bend-grip', (_dx, _dy, event) => {
+        const bounds = frame.getBoundingClientRect();
+        const x = event.clientX - bounds.left, y = event.clientY - bounds.top;
+        validBend = x >= 8 && x <= bounds.width - 8 && y >= 8 && y <= bounds.height - 8 &&
+          [...frame.querySelectorAll('.workflow-step, .workflow-boundary')].every(node => {
+            const box = node.getBoundingClientRect();
+            return event.clientX <= box.left - 8 || event.clientX >= box.right + 8 ||
+              event.clientY <= box.top - 8 || event.clientY >= box.bottom + 8;
+          });
+        if (validBend) bends[index] = [x, y];
+        else if (original) bends[index] = original;
+        else delete bends[index];
+        requestDraw();
+      }, moved => {
+        if (moved && validBend) persistLayout();
+        else {
+          if (original) bends[index] = original;
+          else delete bends[index];
+          if (moved) status.textContent = 'Drop the bend in open space between activities.';
+          requestDraw();
+        }
+      });
+      frame.append(grip);
+      return grip;
+    }) : [];
+
     function draw() {
       const bounds = frame.getBoundingClientRect();
       const boxes = nodes.map(node => {
         const box = node.getBoundingClientRect();
         return { left: box.left - bounds.left, top: box.top - bounds.top, bottom: box.bottom - bounds.top, width: box.width };
       });
-      const routes = workflowRoutes(diagram, boxes, ranks, plan, bounds.width);
+      const automatic = workflowRoutes(diagram, boxes, ranks, plan, bounds.width);
+      const routes = Object.keys(positions).length || Object.keys(bends).length
+        ? manualWorkflowRoutes(automatic, boxes, bounds.width, bounds.height, bends) : automatic;
       links.replaceChildren();
       for (const [index, edge] of diagram.edges.entries()) {
         const route = routes[index];
         const { x2, bottom: y2, labelX, labelY } = route;
         const edgeIndex = index - 1;
         const handle = endHandles[edgeIndex];
+        const bendHandle = bendHandles[edgeIndex];
+        if (bendHandle) {
+          let longest = 0;
+          let point = bends[edgeIndex];
+          if (!point) {
+            for (let n = 1; n < route.points.length; n++) {
+              const [x1, y1] = route.points[n - 1], [x2, y2] = route.points[n];
+              const length = Math.abs(x2 - x1) + Math.abs(y2 - y1);
+              if (length > longest) { longest = length; point = [(x1 + x2) / 2, (y1 + y2) / 2]; }
+            }
+          }
+          if (point) {
+            bendHandle.style.left = point[0] + 'px';
+            bendHandle.style.top = point[1] + 'px';
+          }
+        }
         if (handle) {
           handle.style.left = x2 + 'px';
           handle.style.top = y2 - 12 + 'px';
@@ -1982,6 +2191,25 @@
       ? { expansion: { ...expansion, workflow: diagram, verified: false, handoffEdited: true,
           updatedAt: new Date().toISOString(), diagramChanged: true } }
       : { diagram, revision: state.revision + 1, confirmedRevision: null };
+    const type = expansion ? 'expanded' : 'blueSky';
+    const previous = expansion?.workflow ?? state.diagram;
+    const layout = state.workflowLayouts?.[type];
+    if (layout?.key === workflowLayoutKey(previous)) {
+      const positions = {};
+      for (const [index, offset] of Object.entries(layout.positions)) {
+        const nextIndex = diagram.steps.indexOf(previous.steps[Number(index) - 1]);
+        positions[nextIndex < 0 ? index : nextIndex + 1] = offset;
+      }
+      const bends = {};
+      for (const [index, bend] of Object.entries(layout.bends)) {
+        const old = previous.edges[Number(index)];
+        const from = diagram.steps.indexOf(previous.steps[old.from - 1]) + 1;
+        const to = diagram.steps.indexOf(previous.steps[old.to - 1]) + 1;
+        const nextIndex = diagram.edges.findIndex(edge => edge.from === (from || old.from) && edge.to === (to || old.to));
+        if (nextIndex >= 0) bends[nextIndex] = bend;
+      }
+      changes.workflowLayouts = { ...state.workflowLayouts, [type]: { ...layout, key: workflowLayoutKey(diagram), positions, bends } };
+    }
     return saveProblem({ ...state, ...changes, turns });
   }
 
@@ -2101,6 +2329,15 @@
       if (decisions !== undefined && (!Array.isArray(decisions) || !decisions.every(item =>
         typeof item?.question === 'string' && typeof item.answer === 'string' && typeof item.applied === 'boolean'))) {
         throw new Error('The saved ' + view + ' decisions are invalid.');
+      }
+    }
+    if (state.workflowLayouts !== undefined) {
+      const points = value => value && Object.entries(value).every(([index, point]) =>
+        /^\d+$/.test(index) && Array.isArray(point) && point.length === 2 && point.every(Number.isFinite));
+      for (const type of ['blueSky', 'expanded']) {
+        const layout = state.workflowLayouts?.[type];
+        if (layout !== undefined && (typeof layout?.key !== 'string' || !Number.isFinite(layout.width) ||
+            !points(layout.positions) || !points(layout.bends))) throw new Error('The saved workflow layout is invalid.');
       }
     }
     if (state.acceptanceReview !== undefined && (typeof state.acceptanceReview?.source !== 'string' ||

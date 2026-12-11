@@ -231,6 +231,10 @@ header #project-areas button[aria-pressed="true"]{border-color:#a78bec}
 .workflow-line-menu [role=status]:empty{display:none}
 .workflow-diagram-viewport{overflow-x:auto}
 .workflow-diagram-viewport .workflow-diagram{gap:0}
+.workflow-layout-grip{position:absolute;z-index:3;border:1px solid #8d79bd;border-radius:4px;background:#fff;color:#532da2;padding:0;width:21px;height:21px;line-height:1;cursor:grab;touch-action:none}
+.workflow-activity-grip{top:4px;left:4px}
+.workflow-bend-grip{transform:translate(-50%,-50%);width:17px;height:17px}
+.workflow-step:has(.workflow-activity-grip){padding-left:28px}
 </style>
 </head>
 <body>
@@ -493,6 +497,6 @@ render();
 <script src="diagnostic-ui.js?v=project-areas"></script>
 <script src="project-storage.js?v=linked-capability"></script>
 <script src="capability-canvas.js?v=use-case-drilldown"></script>
-<script src="workflow-discovery.js?v=workflow-route-tracks"></script>
+<script src="workflow-discovery.js?v=manual-workflow-layout"></script>
 </body>
 </html>
