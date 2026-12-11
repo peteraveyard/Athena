@@ -207,16 +207,25 @@ body:has(.project-items:not([hidden])) .shell{min-height:calc(100vh - 162px)}
 .acceptance-review-choices label{display:flex;align-items:center;gap:6px;margin:0 0 8px}
 .acceptance-review-choices input{width:auto;margin:0}
 .acceptance-criterion label[hidden]{display:none}
-.workflow-connection-editor{padding:10px 24px;border-bottom:1px solid #dce0eb}
-.workflow-connection-editor summary{cursor:pointer;font-weight:650}
-.workflow-connection-editor form{margin-top:12px;max-width:48rem}
-.workflow-connection-editor select{width:100%;font:inherit;padding:6px}
-.workflow-connection-editor [role=status]{margin-top:8px}
+header{height:auto;min-height:76px;flex-wrap:wrap;gap:10px;padding-block:10px}
+header nav[aria-label="Main menu"]{display:flex;gap:8px}
+header #save-project,header #open-settings{margin-left:0}
+header #project-areas{padding:0 0 0 12px;margin-left:4px;background:transparent;border:0;border-left:1px solid #647492;color:#fff}
+header #project-areas button[aria-pressed="true"]{border-color:#a78bec}
+.workflow-edit-tools{display:flex;align-items:center;flex-wrap:wrap;gap:10px;padding:10px 24px;border-bottom:1px solid #dce0eb}
+.workflow-edit-tools button,.workflow-edit-label{border:0;background:transparent;padding:0;color:#532da2;text-decoration:underline;font-weight:650}
+.workflow-step:has(.workflow-connection-handle){position:relative}
+.workflow-edit-label{color:inherit;text-underline-offset:2px}
+.workflow-connection-handle{position:absolute;z-index:3;display:grid;place-items:center;width:23px;height:23px;padding:0;border-radius:50%;border:1px solid #7155a8;background:#fff;color:#532da2;cursor:grab;touch-action:none;font-size:14px}
+.workflow-add-handle{left:50%;bottom:-12px;transform:translateX(-50%)}
+.workflow-move-handle{transform:translate(-50%,-50%);font-size:9px}
+.workflow-edit-preview{z-index:4}
+.workflow-edit-preview path{stroke:#532da2;stroke-width:2;stroke-dasharray:5 4}
 </style>
 </head>
 <body>
-<header><span class="mark" aria-hidden="true">◆</span><strong>Obsidian Athena</strong><nav aria-label="Main menu"><button id="save-project" type="button">Save</button><button id="open-settings" type="button" aria-haspopup="dialog">Project</button></nav><p id="save-project-status" role="status"></p></header>
-<nav id="project-areas" aria-label="Project areas"><button type="button" data-area="capability" aria-pressed="false">Capability</button><button type="button" data-area="problem" aria-pressed="false">Use Case</button></nav>
+<header><span class="mark" aria-hidden="true">◆</span><strong>Obsidian Athena</strong><nav aria-label="Main menu"><button id="save-project" type="button">Save</button><button id="open-settings" type="button" aria-haspopup="dialog">Project</button></nav><nav id="project-areas" aria-label="Project areas"><button type="button" data-area="capability" aria-pressed="false">Capability</button><button type="button" data-area="problem" aria-pressed="false">Use Case</button></nav><p id="save-project-status" role="status"></p></header>
+
 <div id="problem-items" class="project-items" hidden><div id="problem-picker" role="group" aria-label="Use cases"></div><button id="new-problem" type="button">+ New use case</button></div>
 <div class="shell">
 <aside class="workspace-sidebar">
@@ -474,6 +483,6 @@ render();
 <script src="diagnostic-ui.js?v=project-areas"></script>
 <script src="project-storage.js?v=linked-capability"></script>
 <script src="capability-canvas.js?v=use-case-drilldown"></script>
-<script src="workflow-discovery.js?v=editable-connections"></script>
+<script src="workflow-discovery.js?v=direct-diagram-edit"></script>
 </body>
 </html>

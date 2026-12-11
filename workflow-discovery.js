@@ -12,6 +12,7 @@
   let showUseCaseDiagram = false;
   let relatedView = 'workflow';
   let modelStatus = '';
+  let editingWorkflow = false;
   const modelViews = ['information', 'component', 'messaging'];
   const modelTitles = { information: 'Information Model', component: 'Component Model', messaging: 'Messaging Model' };
   let styleReferenceMessage = '';
@@ -104,6 +105,7 @@
 
   function resetProject() {
     inputDrafts.clear();
+    editingWorkflow = false;
     relatedView = 'workflow';
     modelStatus = '';
     styleReferenceMessage = '';
@@ -1053,7 +1055,7 @@
       status.setAttribute('role', 'status');
       section.append(status);
     }
-    section.append(connectionEditor(state, expansion.workflow, expansion), diagramView(expansion.workflow, 'Expanded activity diagram'));
+    section.append(diagramView(expansion.workflow, 'Expanded activity diagram', state, expansion));
     const detail = element('div', '', 'workflow-notes');
     const groups = [
       ['Valid scenarios', state.triage.scenarios.filter(item => item.disposition === 'retained').map(item =>
@@ -1086,7 +1088,7 @@
 
   function acceptanceReviewSource(expansion) {
     const source = [expansion.source, expansion.criteria];
-    if (expansion.handoffEdited) source.push(expansion.workflow.edges);
+    if (expansion.handoffEdited) source.push(expansion.workflow.steps, expansion.workflow.edges);
     return JSON.stringify(source);
   }
 
@@ -1389,12 +1391,98 @@
     return panel;
   }
 
-  function diagramView(record, label = 'Blue-Sky activity diagram') {
+  function diagramView(record, label, state, expansion) {
+    const view = element('div');
+    const tools = element('div', '', 'workflow-edit-tools');
+    const toggle = taskAction(editingWorkflow ? 'Done editing' : 'Edit diagram', () => {
+      editingWorkflow = !editingWorkflow;
+      render();
+      byId('toggle-workflow-edit')?.focus();
+    });
+    toggle.id = 'toggle-workflow-edit';
+    toggle.setAttribute('aria-pressed', String(editingWorkflow));
+    tools.append(toggle);
+    const status = element('p', editingWorkflow
+      ? 'Click activity text to edit it. Drag a + to add a connection, or drag an arrow handle to move it.' : '');
+    status.setAttribute('role', 'status');
+    tools.append(status);
+    view.append(tools);
+    let selectedConnection;
+    let drag;
+    function saveEdit(updated, message) {
+      if (requesting || problemState() !== state) return;
+      if (!saveWorkflowConnection(state, expansion, updated)) {
+        status.textContent = 'Athena could not save the diagram change.';
+        return;
+      }
+      render();
+      banner.textContent = message;
+    }
+    function connect(connection, to) {
+      if (!to) { status.textContent = 'Drop the connection onto an activity.'; return; }
+      const edge = record.edges[connection.index];
+      const from = edge?.from ?? connection.from;
+      if (edge?.to === to) { status.textContent = 'This connection already goes to that activity.'; return; }
+      if (record.edges.some((item, index) => index !== connection.index &&
+          item.from === from && item.to === to && item.label === (edge?.label ?? ''))) {
+        status.textContent = 'This connection already exists.';
+        return;
+      }
+      let updated;
+      try {
+        updated = edge ? changeConnection(record, connection.index, to, !!expansion)
+          : validateWorkflowConnections(record, [...record.edges, { from, to, label: '' }], !!expansion);
+      } catch {
+        status.textContent = 'That connection would create a loop, disconnect a step, or exceed the diagram limit.';
+        return;
+      }
+      saveEdit(updated, 'Connection saved to “' + record.steps[to - 1].label + '”.');
+    }
     const diagram = withBoundaryNodes(record);
     const frame = element('div', '', 'canvas workflow-diagram');
     frame.setAttribute('aria-label', label);
     const links = svgElement('svg', { class: 'workflow-lines', 'aria-hidden': 'true' });
-    frame.append(links);
+    const preview = svgElement('svg', { class: 'workflow-lines workflow-edit-preview', 'aria-hidden': 'true' });
+    frame.append(links, preview);
+    function connectionHandle(text, label, connection, className) {
+      const handle = element('button', text, 'workflow-connection-handle ' + className);
+      handle.type = 'button';
+      handle.setAttribute('aria-label', label);
+      handle.title = label;
+      handle.disabled = requesting;
+      handle.addEventListener('pointerdown', event => {
+        if (event.button !== 0 || requesting) return;
+        event.preventDefault();
+        handle.setPointerCapture(event.pointerId);
+        const origin = handle.getBoundingClientRect();
+        drag = { connection, x: origin.left + origin.width / 2, y: origin.top + origin.height / 2 };
+        selectedConnection = null;
+      });
+      handle.addEventListener('pointermove', event => {
+        if (!drag) return;
+        const bounds = frame.getBoundingClientRect();
+        preview.replaceChildren(svgElement('path', { d: 'M ' + (drag.x - bounds.left) + ' ' +
+          (drag.y - bounds.top) + ' L ' + (event.clientX - bounds.left) + ' ' + (event.clientY - bounds.top) }));
+      });
+      handle.addEventListener('pointerup', event => {
+        if (!drag) return;
+        const active = drag.connection;
+        drag = null;
+        preview.replaceChildren();
+        const target = document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-workflow-step]');
+        connect(active, Number(target?.dataset.workflowStep));
+      });
+      handle.addEventListener('lostpointercapture', () => {
+        drag = null;
+        preview.replaceChildren();
+      });
+      handle.addEventListener('click', event => {
+        if (event.detail !== 0 || requesting) return;
+        selectedConnection = connection;
+        status.textContent = 'Choose the destination by activating its activity text.';
+      });
+      return handle;
+    }
     const ranks = diagram.steps.map(() => 0);
     for (let index = 0; index < ranks.length; index++) {
       for (const edge of diagram.edges.filter(edge => edge.from === index + 1)) {
@@ -1414,22 +1502,78 @@
         return node;
       }
       if (step.role) node.append(element('small', step.role));
-      node.append(element('strong', step.label));
+      if (editingWorkflow) {
+        node.dataset.workflowStep = String(index);
+        const text = element('button', step.label, 'workflow-edit-label');
+        text.type = 'button';
+        text.disabled = requesting;
+        text.title = 'Edit activity wording';
+        text.addEventListener('click', () => {
+          if (selectedConnection) {
+            const connection = selectedConnection;
+            selectedConnection = null;
+            connect(connection, index);
+            return;
+          }
+          const input = element('textarea');
+          input.value = step.label;
+          input.rows = 2;
+          input.maxLength = 300;
+          input.setAttribute('aria-label', 'Edit activity wording');
+          text.replaceWith(input);
+          input.focus();
+          input.select();
+          input.addEventListener('keydown', event => {
+            if (event.key === 'Escape') {
+              event.preventDefault();
+              input.replaceWith(text);
+              text.focus();
+            } else if (event.key === 'Enter' && !event.shiftKey) {
+              event.preventDefault();
+              input.blur();
+            }
+          });
+          input.addEventListener('blur', () => {
+            if (!input.isConnected) return;
+            const wording = input.value.trim();
+            if (!wording || wording === step.label) { input.replaceWith(text); return; }
+            const steps = record.steps.map((item, itemIndex) => itemIndex === index - 1 ? { ...item, label: wording } : item);
+            saveEdit({ ...record, steps }, 'Activity wording saved.');
+          });
+        });
+        node.append(text, connectionHandle('+', 'Add connection from ' + step.label, { from: index }, 'workflow-add-handle'));
+      } else {
+        node.append(element('strong', step.label));
+      }
       rows[ranks[index]].append(node);
       return node;
     });
     frame.append(...rows);
+    const endHandles = editingWorkflow ? record.edges.map((edge, index) => {
+      const handle = connectionHandle('●', 'Move connection from ' + record.steps[edge.from - 1].label + ' to ' +
+        record.steps[edge.to - 1].label, { index }, 'workflow-move-handle');
+      frame.append(handle);
+      return handle;
+    }) : [];
     function draw() {
       const bounds = frame.getBoundingClientRect();
       links.replaceChildren();
-      for (const edge of diagram.edges) {
+      for (const [index, edge] of diagram.edges.entries()) {
         const start = nodes[edge.from - 1].getBoundingClientRect();
         const end = nodes[edge.to - 1].getBoundingClientRect();
         const x1 = start.left + start.width / 2 - bounds.left;
         const y1 = start.bottom - bounds.top;
-        const x2 = end.left + end.width / 2 - bounds.left;
+        const incoming = record.edges.filter(item => item.to + 1 === edge.to);
+        const edgeIndex = index - 1;
+        const position = incoming.indexOf(record.edges[edgeIndex]);
+        const x2 = end.left + end.width * (position < 0 ? 0.5 : (position + 1) / (incoming.length + 1)) - bounds.left;
         const y2 = end.top - bounds.top;
         const mid = (y1 + y2) / 2;
+        const handle = endHandles[edgeIndex];
+        if (handle) {
+          handle.style.left = x2 + 'px';
+          handle.style.top = y2 - 12 + 'px';
+        }
         links.append(svgElement('path', { d: 'M ' + x1 + ' ' + y1 + ' V ' + mid + ' H ' + x2 + ' V ' + y2 +
           ' M ' + (x2 - 4) + ' ' + (y2 - 5) + ' L ' + x2 + ' ' + y2 + ' L ' + (x2 + 4) + ' ' + (y2 - 5) }));
         if (edge.label) {
@@ -1442,7 +1586,8 @@
     }
     resize = new ResizeObserver(draw);
     resize.observe(frame);
-    return frame;
+    view.append(frame);
+    return view;
   }
 
   function notes(title, items) {
@@ -1571,7 +1716,7 @@
     if (state.diagram) {
       const expansion = currentExpansion(state);
       if (expansion) workspace.append(expansionView(state, expansion));
-      else workspace.append(connectionEditor(state, state.diagram), diagramView(state.diagram));
+      else workspace.append(diagramView(state.diagram, 'Blue-Sky activity diagram', state));
       const detail = element('div', '', 'workflow-notes');
       if (state.diagram.exclusions.length) detail.append(notes('Out of scope', state.diagram.exclusions));
       if (state.diagram.openDecisions.length) detail.append(notes('Open decisions', state.diagram.openDecisions));
@@ -1606,7 +1751,11 @@
 
   function changeConnection(diagram, edgeIndex, target, expanded) {
     const edges = diagram.edges.map((edge, index) => index === edgeIndex ? { ...edge, to: target } : edge);
-    if (edges[edgeIndex].to <= edges[edgeIndex].from) {
+    return validateWorkflowConnections(diagram, edges, expanded);
+  }
+
+  function validateWorkflowConnections(diagram, edges, expanded) {
+    if (edges.some(edge => edge.to <= edge.from)) {
       const numbers = diagram.steps.map((_, index) => index + 1);
       const inbound = numbers.map(number => edges.filter(edge => edge.to === number).length);
       const order = numbers.filter(number => !inbound[number - 1]);
@@ -1631,78 +1780,6 @@
           updatedAt: new Date().toISOString(), diagramChanged: true } }
       : { diagram, revision: state.revision + 1, confirmedRevision: null };
     return saveProblem({ ...state, ...changes, turns });
-  }
-
-  function connectionEditor(state, diagram, expansion) {
-    const editor = element('details', '', 'workflow-connection-editor');
-    editor.id = 'workflow-connection-editor';
-    editor.append(element('summary', 'Edit connections'));
-    const form = element('form');
-    const edgeLabel = element('label', 'Connection');
-    const edgeSelect = element('select');
-    const destinationLabel = element('label', 'New destination');
-    const destination = element('select');
-    for (const [index, edge] of diagram.edges.entries()) {
-      const label = diagram.steps[edge.from - 1].label + ' → ' + diagram.steps[edge.to - 1].label;
-      const option = element('option', label + (edge.label ? ' (' + edge.label + ')' : ''));
-      option.value = String(index);
-      edgeSelect.append(option);
-    }
-    function chooseTargets() {
-      const edge = diagram.edges[Number(edgeSelect.value)];
-      if (!edge) return;
-      destination.replaceChildren();
-      diagram.steps.forEach((step, index) => {
-        const target = index + 1;
-        if (target === edge.from) return;
-        const option = element('option', step.label);
-        option.value = String(target);
-        option.selected = edge.to === target;
-        destination.append(option);
-      });
-    }
-    chooseTargets();
-    edgeSelect.disabled = destination.disabled = requesting || !diagram.edges.length;
-    edgeSelect.addEventListener('change', chooseTargets);
-    edgeLabel.append(edgeSelect);
-    destinationLabel.append(destination);
-    const save = element('button', 'Save connection', 'primary');
-    save.type = 'submit';
-    save.disabled = requesting || !diagram.edges.length;
-    const status = element('p');
-    status.setAttribute('role', 'status');
-    form.append(edgeLabel, destinationLabel, save, status);
-    form.addEventListener('submit', event => {
-      event.preventDefault();
-      if (requesting || problemState() !== state) return;
-      const edgeIndex = Number(edgeSelect.value);
-      const target = Number(destination.value);
-      const edge = diagram.edges[edgeIndex];
-      if (!edge || edge.to === target) {
-        status.textContent = 'Choose a different destination to change this connection.';
-        return;
-      }
-      if (diagram.edges.some((line, index) => index !== edgeIndex && line.from === edge.from && line.to === target && line.label === edge.label)) {
-        status.textContent = 'This connection already exists.';
-        return;
-      }
-      let updated;
-      try {
-        updated = changeConnection(diagram, edgeIndex, target, !!expansion);
-      } catch {
-        status.textContent = 'That destination would create a loop or leave a step disconnected.';
-        return;
-      }
-      if (!saveWorkflowConnection(state, expansion, updated)) {
-        status.textContent = 'Athena could not save the connection. Try again.';
-        return;
-      }
-      render();
-      banner.textContent = 'Connection saved to “' + diagram.steps[target - 1].label + '”.';
-      byId('workflow-connection-editor')?.querySelector('summary')?.focus();
-    });
-    editor.append(form);
-    return editor;
   }
 
   function rewireHandoff(diagram, message, expanded = false) {
