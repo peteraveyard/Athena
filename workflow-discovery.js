@@ -358,6 +358,20 @@
     section?.focus();
   }
 
+  function decisionKey(value) {
+    return value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  }
+
+  function remainingExpansionDecisions(workflow, decisionAnswers, scenarios) {
+    const answered = new Set(decisionAnswers.map(item => decisionKey(item.question)));
+    for (const item of scenarios) {
+      if (item.disposition === 'retained' && item.question && item.answer?.trim()) {
+        answered.add(decisionKey(item.question));
+      }
+    }
+    return workflow.openDecisions.filter(question => !answered.has(decisionKey(question)));
+  }
+
   async function openExpansion(state, refresh = false) {
     if (requesting || problemState() !== state) return;
     if (!canStartTriage(state)) {
@@ -372,8 +386,9 @@
 
     const existing = currentExpansion(state);
     if (existing && !refresh && !existing.decisionsPending) {
-      if (!existing.verified && triageComplete(state) && !existing.workflow.openDecisions.length &&
-          saveProblem({ ...state, expansion: { ...existing, verified: true } })) render();
+      const openDecisions = remainingExpansionDecisions(existing.workflow, existing.decisionAnswers ?? [], state.triage.scenarios);
+      if (!existing.verified && triageComplete(state) && !openDecisions.length &&
+          saveProblem({ ...state, expansion: { ...existing, workflow: { ...existing.workflow, openDecisions }, verified: true } })) render();
       showExpansion();
       return;
     }
@@ -407,19 +422,24 @@
       }
       const pending = firstUnansweredScenario(state.triage);
       const triage = { ...state.triage, confirmed: !pending };
-      const expansion = { ...result, decisionAnswers: existing?.decisionAnswers ?? [], source: JSON.stringify(triage),
-        verified: !pending && !result.workflow.openDecisions.length };
+      const decisionAnswers = existing?.decisionAnswers ?? [];
+      const openDecisions = remainingExpansionDecisions(result.workflow, decisionAnswers, triage.scenarios);
+      const workflow = { ...result.workflow, openDecisions };
+      const diagramChanged = !existing ||
+        JSON.stringify([existing.workflow.steps, existing.workflow.edges]) !== JSON.stringify([workflow.steps, workflow.edges]);
+      const expansion = { ...result, workflow, decisionAnswers, source: JSON.stringify(triage),
+        updatedAt: new Date().toISOString(), diagramChanged, verified: !pending && !openDecisions.length };
       if (!saveProblem({ ...state, triage, expansion })) throw new Error('Athena could not save the updated diagram in this browser.');
       triageOpen = false;
       expansionStatus = pending ? triagePendingMessage({ ...state, triage })
         : expansion.verified ? '' : 'The diagram is updated. Review its open decisions before verification.';
     } catch (error) {
-      expansionStatus = error.message;
+      expansionStatus = 'Diagram update failed. ' + error.message;
     } finally {
       requesting = expandingWorkflow = false;
       byId('diagnostic-send').disabled = false;
       render();
-      if (currentExpansion(problemState())) showExpansion();
+      if (currentExpansion(problemState()) && !currentExpansion(problemState()).decisionsPending) showExpansion();
     }
   }
 
@@ -427,8 +447,16 @@
     const section = element('section');
     section.id = 'workflow-expansion';
     section.tabIndex = -1;
-    section.append(element('h3', 'Expanded workflow · ' + (expansion.verified ? 'Verified' : 'Draft'), 'workflow-expansion-heading'),
-      diagramView(expansion.workflow, 'Expanded activity diagram'));
+    section.append(element('h3', 'Expanded workflow · ' + (expansion.verified ? 'Verified' : 'Draft'), 'workflow-expansion-heading'));
+    if ((expansion.updatedAt || expansion.decisionAnswers?.length) && !expansion.decisionsPending) {
+      const status = element('p', expansion.diagramChanged
+        ? 'Diagram and business rules updated and saved.'
+        : expansion.updatedAt ? 'Review saved. The diagram steps and connections stayed the same.'
+          : 'Decision answers applied to this saved review.', 'workflow-expansion-status');
+      status.setAttribute('role', 'status');
+      section.append(status);
+    }
+    section.append(diagramView(expansion.workflow, 'Expanded activity diagram'));
     const detail = element('div', '', 'workflow-notes');
     const groups = [
       ['Valid scenarios', state.triage.scenarios.filter(item => item.disposition === 'retained').map(item =>
@@ -446,6 +474,14 @@
       group.append(list);
       detail.append(group);
     }
+    if (!expansion.decisionsPending && expansion.decisionAnswers?.length) {
+      const applied = element('details');
+      applied.append(element('summary', 'Applied decisions'));
+      const list = element('ul');
+      for (const item of expansion.decisionAnswers) list.append(element('li', item.question + ' — ' + item.answer));
+      applied.append(list);
+      detail.append(applied);
+    }
     const decisions = expansionDecisions(state, expansion);
     if (decisions) detail.append(decisions);
     section.append(detail);
@@ -453,24 +489,26 @@
   }
 
   function expansionDecisions(state, expansion) {
-    const normalize = value => value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
     const questions = new Map();
     for (const item of state.triage.scenarios) {
       if (item.disposition !== 'retained' || !item.question) continue;
-      const key = normalize(item.question);
+      const key = decisionKey(item.question);
       const entry = questions.get(key) ?? { question: item.question, scenarios: [] };
       entry.scenarios.push(item);
       questions.set(key, entry);
     }
-    for (const question of expansion.workflow.openDecisions) {
-      const key = normalize(question);
+    const openDecisions = expansion.decisionsPending ? expansion.workflow.openDecisions
+      : remainingExpansionDecisions(expansion.workflow, expansion.decisionAnswers ?? [], state.triage.scenarios);
+    for (const question of openDecisions) {
+      const key = decisionKey(question);
       if (!questions.has(key)) questions.set(key, { question, scenarios: [] });
     }
-    const saved = new Map((expansion.decisionAnswers ?? []).map(item => [normalize(item.question), item]));
+    const saved = new Map((expansion.decisionAnswers ?? []).map(item => [decisionKey(item.question), item]));
     const awaiting = [...questions.entries()].filter(([key, entry]) =>
       !entry.scenarios.length || entry.scenarios.some(item => !item.answer?.trim()) ||
-      expansion.workflow.openDecisions.some(question => normalize(question) === key));
-    if (!awaiting.length) return null;
+      openDecisions.some(question => decisionKey(question) === key) ||
+      (expansion.decisionsPending && saved.has(key)));
+    if (!awaiting.length && !expansion.decisionsPending) return null;
     const form = element('form', '', 'expansion-decisions');
     form.append(element('h3', 'Resolve decisions'));
     const inputs = awaiting.map(([key, entry]) => {
@@ -499,7 +537,7 @@
       }
       if (!saved.size) {
         message.textContent = 'Enter an answer to update the diagram.';
-        inputs[0].input.focus();
+        inputs[0]?.input.focus();
         return;
       }
       const triage = { ...state.triage, scenarios: state.triage.scenarios.map(item =>
