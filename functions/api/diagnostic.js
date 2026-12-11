@@ -20,7 +20,7 @@ For unrelated input, ask the user to return to the current diagnostic step.`;
 const workflowInstructions = `Facilitate Obsidian Workflow Discovery for a Problem Situation.
 On the first substantive description, play it back as a draft high-level Blue-Sky activity diagram of 4–12 steps.
 Use the PO's desired workflow, actors, trigger and outcomes. Use brief verb-led action labels and explicit decision labels.
-Return edges between numbered steps (1-based); edges only go to later steps. Label decision branches and connect each step.
+Number steps 1 through N in array order. The first step is the single entry point. Every other step must have an incoming edge. Use integer step numbers (not array indexes) for edges. Label decision branches. For a sequence of four steps the edges are 1→2, 2→3 and 3→4. Use 4–12 steps even for short narratives.
 Record stated exclusions. Flag material assumptions and unresolved decisions. Ask the PO to confirm or correct the draft.
 For a voucher change, preserve acquisition as out of scope when stated and ask when redemption takes effect if unresolved.
 When the PO supplies a correction, return the complete revised diagram with retained scope and updated decisions.
@@ -56,6 +56,32 @@ const workflow = object({
   exclusions: { type: 'array', items: string },
   openDecisions: { type: 'array', items: string }
 });
+
+// The renderer uses a topological order. Reorder a valid graph without changing its meaning.
+function normalizeWorkflow(diagram) {
+  const { title, steps, edges } = diagram ?? {};
+  if (!title?.trim() || !Array.isArray(steps) || steps.length < 4 || steps.length > 12 ||
+      !steps.every(step => step?.label?.trim()) || !Array.isArray(edges) || edges.length > 36) return null;
+
+  const offset = edges.some(edge => edge.from === 0 || edge.to === 0) ? 1 : 0;
+  const links = edges.map(edge => ({ ...edge, from: edge.from + offset, to: edge.to + offset }));
+  if (!links.every(({ from, to }) => Number.isInteger(from) && Number.isInteger(to) &&
+       from >= 1 && from <= steps.length && to >= 1 && to <= steps.length && from !== to)) return null;
+
+  const pending = steps.map(() => 0);
+  for (const { to } of links) pending[to - 1]++;
+  const order = pending.flatMap((count, index) => count === 0 ? [index + 1] : []);
+  if (order.length !== 1) return null;
+  for (const from of order) {
+    for (const edge of links) {
+      if (edge.from === from && --pending[edge.to - 1] === 0) order.push(edge.to);
+    }
+  }
+  if (order.length !== steps.length) return null;
+  const number = new Map(order.map((old, index) => [old, index + 1]));
+  return { ...diagram, steps: order.map(old => steps[old - 1]),
+    edges: links.map(edge => ({ ...edge, from: number.get(edge.from), to: number.get(edge.to) })) };
+}
 
 function json(data, status = 200) {
   return Response.json(data, { status, headers: { 'Cache-Control': 'no-store' } });
@@ -104,16 +130,17 @@ export async function onRequestPost({ request, env }) {
     ? { reply: string, root: nullable(root), evidence, openQuestion: string }
     : phase === 'capabilities' ? { reply: string, model: nullable(model) } : { reply: string });
 
-  try {
+  const signal = AbortSignal.timeout(40000);
+  async function requestModel(repair) {
     const response = await fetch('https://api.openai.com/v1/responses', {
       method: 'POST',
       headers: { Authorization: `Bearer ${env.OPENAI_API_KEY}`, 'Content-Type': 'application/json' },
-      signal: AbortSignal.timeout(40000),
+      signal,
       body: JSON.stringify({
         model: 'gpt-4.1-mini',
         store: false,
         instructions: phase === 'workflow' ? workflowInstructions : diagnostic + '\nCurrent phase: ' + phase,
-        input: JSON.stringify({ context, message }),
+        input: JSON.stringify(repair ? { context, message, repair } : { context, message }),
         max_output_tokens: 2200,
         text: { format: { type: 'json_schema', name: 'athena_diagnostic', strict: true, schema } }
       })
@@ -140,7 +167,28 @@ export async function onRequestPost({ request, env }) {
     if (result.status !== 'completed' || !output) {
       return json({ error: 'Athena could not complete that reply. Try a shorter or more specific prompt.' }, 502);
     }
-    return json(JSON.parse(output.text));
+    return JSON.parse(output.text);
+  }
+
+  try {
+    let result = await requestModel();
+    if (result instanceof Response) return result;
+    if (phase === 'workflow' && result.workflow !== null) {
+      let diagram = normalizeWorkflow(result.workflow);
+      if (!diagram) {
+        result = await requestModel({
+          invalidDiagram: result.workflow,
+          instruction: 'Return a complete corrected diagram with 4–12 nonempty steps, one entry point, and every other step connected. Preserve the original workflow, exclusions and open decisions.'
+        });
+        if (result instanceof Response) return result;
+        diagram = normalizeWorkflow(result.workflow);
+      }
+      if (!diagram) {
+        return json({ error: 'Athena could not draw a connected workflow from this reply. Your narrative is still in Ask Athena.' }, 502);
+      }
+      result.workflow = diagram;
+    }
+    return json(result);
   } catch {
     return json({ error: 'Athena could not complete that request. Try again.' }, 502);
   }
