@@ -625,7 +625,12 @@
     const heading = element('h2', state.diagram?.title || 'Workflow Discovery');
     heading.id = 'workflow-title';
     heading.tabIndex = -1;
-    header.append(heading, evaluationView(state));
+    header.append(heading);
+    const capabilityName = assignedCapability(state)?.name.trim();
+    if (capabilityName) {
+      header.append(element('p', 'Linked capability · ' + capabilityName));
+    }
+    header.append(evaluationView(state));
     if (state.diagram) {
       const confirmed = state.confirmedRevision === state.revision;
       header.append(element('p', (confirmed ? 'Confirmed' : 'Draft') + ' · Revision ' + state.revision));
