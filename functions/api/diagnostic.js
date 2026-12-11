@@ -22,7 +22,12 @@ On the first substantive description, play it back as a draft high-level Blue-Sk
 Use the PO's desired workflow, actors, trigger and outcomes. Use brief verb-led action labels and explicit decision labels.
 Number steps 1 through N in array order. The first step is the single entry point. Every other step must have an incoming edge. Use integer step numbers (not array indexes) for edges. Label decision branches. For a sequence of four steps the edges are 1→2, 2→3 and 3→4. Use 4–12 steps even for short narratives.
 Record stated exclusions. Flag material assumptions and unresolved decisions. Ask the PO to confirm or correct the draft.
-For a voucher change, preserve acquisition as out of scope when stated and ask when redemption takes effect if unresolved.
+For a voucher change, preserve acquisition as out of scope when stated. Treat when the discount appears and when the voucher becomes unusable as separate decisions.
+Reconcile every prior open decision before drafting: refer to each question by its 1-based position in context.diagram.openDecisions.
+Return exactly one decisionUpdate for each prior question: answered (text is the PO's answer), partial (text is only the remaining question), or open (text is empty).
+When an answer addresses a prior question, apply it to the steps and branches, remove the answered question, and do not ask it again in any wording.
+For a correction, workflow.openDecisions must contain only genuinely new questions. For a first draft, list all open questions there.
+If a decision is answered or partial, return the full updated workflow even when only the questions change.
 When the PO supplies a correction, return the complete revised diagram with retained scope and updated decisions.
 Only the separate Confirm workflow action in the UI can approve a diagram. Stay within high-level discovery.`;
 
@@ -45,6 +50,12 @@ const evidence = object(Object.fromEntries(
 ));
 const model = object({
   capabilities: { type: 'array', items: object({ name: string, description: string }) }
+});
+
+const decisionUpdate = object({
+  question: { type: 'integer' },
+  status: { type: 'string', enum: ['answered', 'partial', 'open'] },
+  text: string
 });
 
 const workflow = object({
@@ -125,7 +136,8 @@ export async function onRequestPost({ request, env }) {
     return json({ error: 'Enter a message and approve the Root Definition before requesting capabilities.' }, 400);
   }
 
-  const schema = object(phase === 'workflow' ? { reply: string, workflow: nullable(workflow) }
+  const schema = object(phase === 'workflow' ? { reply: string, workflow: nullable(workflow),
+      decisionUpdates: { type: 'array', items: decisionUpdate } }
     : phase === 'root'
     ? { reply: string, root: nullable(root), evidence, openQuestion: string }
     : phase === 'capabilities' ? { reply: string, model: nullable(model) } : { reply: string });
@@ -173,20 +185,53 @@ export async function onRequestPost({ request, env }) {
   try {
     let result = await requestModel();
     if (result instanceof Response) return result;
-    if (phase === 'workflow' && result.workflow !== null) {
-      let diagram = normalizeWorkflow(result.workflow);
-      if (!diagram) {
+    if (phase === 'workflow') {
+      const earlier = Array.isArray(context.diagram?.openDecisions) ? context.diagram.openDecisions : [];
+      function resolve(result) {
+        const updates = result.decisionUpdates;
+        if (!Array.isArray(updates) || updates.length !== earlier.length) return null;
+        const indexed = new Map(updates.map(update => [update.question, update]));
+        const open = [];
+        const answers = [];
+        let changed = false;
+        for (const [index, question] of earlier.entries()) {
+          const update = indexed.get(index + 1);
+          if (!update) return null;
+          if (update.status === 'open') open.push(question);
+          else if (update.status === 'answered' && update.text.trim()) {
+            changed = true;
+            answers.push(update.text.trim());
+          } else if (update.status === 'partial' && update.text.trim()) {
+            changed = true;
+            open.push(update.text.trim());
+          } else return null;
+        }
+        if (result.workflow === null) return changed ? null : result;
+        const diagram = normalizeWorkflow(result.workflow);
+        if (!diagram) return null;
+        const normalize = value => value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+        const oldQuestions = new Set(earlier.map(normalize));
+        const fresh = diagram.openDecisions.filter(question => !oldQuestions.has(normalize(question)));
+        diagram.openDecisions = [...new Map([...open, ...fresh].map(question => [normalize(question), question])).values()];
+        const reply = answers.length ? 'Recorded: ' + answers.join(' ') +
+          (diagram.openDecisions.length ? ' The remaining questions are in the BA task list.' : ' Please review the revised workflow.')
+          : changed ? 'The remaining questions are in the BA task list.' : result.reply;
+        return { ...result, workflow: diagram, reply };
+      }
+      let resolved = resolve(result);
+      if (!resolved) {
         result = await requestModel({
           invalidDiagram: result.workflow,
-          instruction: 'Return a complete corrected diagram with 4–12 nonempty steps, one entry point, and every other step connected. Preserve the original workflow, exclusions and open decisions.'
+          decisionUpdates: result.decisionUpdates,
+          instruction: 'Return a complete connected diagram when an answer changes the workflow or open questions. Reconcile every numbered prior question. Preserve retained scope and decisions.'
         });
         if (result instanceof Response) return result;
-        diagram = normalizeWorkflow(result.workflow);
+        resolved = resolve(result);
       }
-      if (!diagram) {
-        return json({ error: 'Athena could not draw a connected workflow from this reply. Your narrative is still in Ask Athena.' }, 502);
+      if (!resolved) {
+        return json({ error: 'Athena could not apply this reply safely. Your answer is still in Ask Athena.' }, 502);
       }
-      result.workflow = diagram;
+      result = resolved;
     }
     return json(result);
   } catch {
