@@ -68,7 +68,31 @@
     return diagram;
   }
 
-  function diagramView(diagram) {
+  function withBoundaryNodes(diagram) {
+    const { steps, edges } = diagram;
+    const nodes = [{ kind: 'start', label: 'Start' }, ...steps];
+    const links = [{ from: 1, to: 2, label: '' }, ...edges.map(edge =>
+      ({ ...edge, from: edge.from + 1, to: edge.to + 1 }))];
+    const outgoing = new Set(edges.map(edge => edge.from));
+    steps.forEach((_, index) => {
+      if (outgoing.has(index + 1)) return;
+      nodes.push({ kind: 'end', label: 'End' });
+      links.push({ from: index + 2, to: nodes.length, label: '' });
+    });
+    return { steps: nodes, edges: links };
+  }
+
+  function workflowStatus(state) {
+    if (!state.diagram) return state.brief ? 'Waiting for a draft workflow' : 'Describe the workflow to begin';
+    const open = state.diagram.openDecisions.length;
+    if (open) return open === 1 ? 'Athena has 1 question for you' : 'Athena has ' + open + ' questions for you';
+    return state.confirmedRevision === state.revision
+      ? 'Workflow confirmed · Next: Scenario Triage'
+      : 'Ready for your review · Next: Scenario Triage after confirmation';
+  }
+
+  function diagramView(record) {
+    const diagram = withBoundaryNodes(record);
     const frame = element('div', '', 'canvas workflow-diagram');
     frame.setAttribute('aria-label', 'Blue-Sky activity diagram');
     const links = svgElement('svg', { class: 'workflow-lines', 'aria-hidden': 'true' });
@@ -81,7 +105,16 @@
     }
     const rows = Array.from({ length: Math.max(...ranks) + 1 }, () => element('div', '', 'workflow-rank'));
     const nodes = diagram.steps.map((step, index) => {
-      const node = element('div', '', 'workflow-step workflow-' + step.kind);
+      const boundary = step.kind === 'start' || step.kind === 'end';
+      const node = element('div', boundary && step.kind === 'end' ? '×' : '', boundary
+        ? 'workflow-boundary workflow-' + step.kind : 'workflow-step workflow-' + step.kind);
+      if (boundary) {
+        node.setAttribute('role', 'img');
+        node.setAttribute('aria-label', step.label);
+        node.title = step.label;
+        rows[ranks[index]].append(node);
+        return node;
+      }
       if (step.role) node.append(element('small', step.role));
       node.append(element('strong', step.label));
       rows[ranks[index]].append(node);
@@ -131,6 +164,9 @@
     updateNavigation();
     workspace.hidden = !isProblem;
     intake.hidden = !isProblem || !!state.brief;
+    const sidebar = byId('workflow-sidebar-status');
+    sidebar.hidden = !isProblem;
+    sidebar.textContent = isProblem ? workflowStatus(state) : '';
     capabilityWorkspace.hidden = !isCapability;
     promptForm.hidden = !isProblem && !isCapability;
     pendingArea.hidden = !isPending;

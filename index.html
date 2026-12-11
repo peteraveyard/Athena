@@ -58,6 +58,8 @@
 .workflow-diagram{position:relative;display:grid;gap:52px;padding:26px 16px;background:#fafbfe;min-height:0}
 .workflow-rank{display:flex;justify-content:center;gap:18px;z-index:1}
 .workflow-step{flex:1 1 0;min-width:0;max-width:220px;padding:10px 12px;background:#fff;border:1px solid #8799b8;border-radius:8px;text-align:center;overflow-wrap:anywhere}
+#workflow-sidebar-status{margin:0 0 12px;padding:7px 9px;background:#293752;border:1px solid #53617c;border-radius:6px;font-weight:600}
+.workflow-boundary{box-sizing:border-box;display:grid;place-items:center;flex:0 0 20px;width:20px;height:20px;border:2px solid #526689;border-radius:50%;background:#fafbfe;color:#34486e;font:700 15px/1 system-ui,sans-serif}
 .workflow-step small{display:block;color:#54617a}
 .workflow-decision{background:#fff5da;border-color:#a17b25}
 .workflow-outcome{background:#eaf5ef;border-color:#4a8669}
@@ -111,6 +113,7 @@ header #save-project-status{min-width:0;overflow-wrap:anywhere;color:#d5ddf0;fon
 <section id="diagnostic" aria-labelledby="diagnostic-heading">
 <h2 id="diagnostic-heading">Ask Athena</h2>
 <p id="workflow-intake" hidden></p>
+<p id="workflow-sidebar-status" role="status" hidden></p>
 <form id="diagnostic-prompt">
 <label>Your message<textarea id="diagnostic-message" rows="3" maxlength="4000" required placeholder="Describe the business you want to model."></textarea></label>
 <button class="primary" id="diagnostic-send">Send to Athena</button>
@@ -345,6 +348,6 @@ render();
 <script src="diagnostic-ui.js?v=project-areas"></script>
 <script src="project-storage.js?v=project-areas"></script>
 <script src="capability-canvas.js"></script>
-<script src="workflow-discovery.js?v=project-areas"></script>
+<script src="workflow-discovery.js?v=activity-boundaries"></script>
 </body>
 </html>
