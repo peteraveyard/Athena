@@ -11,6 +11,7 @@
   let activeArea = null;
   let triageOpen = false;
   let expandingWorkflow = false;
+  let expansionStatus = '';
 
   const emptyProblem = { brief: '', revision: 0, diagram: null, confirmedRevision: null, turns: [] };
   const picker = byId('problem-picker');
@@ -90,6 +91,7 @@
 
   function resetProject() {
     inputDrafts.clear();
+    expansionStatus = '';
     const state = problemState();
     triageOpen = !!state.triage && !currentExpansion(state);
     activeArea = problemItems().length ? 'problem' : capabilityStarted() ? 'capability' : null;
@@ -188,6 +190,9 @@
       item.append(mark, taskAction(label, handler), status);
       if (label === 'Verify the expanded workflow and business rules' && expandingWorkflow) {
         item.append(element('span', 'Athena is drafting the expanded workflow…', 'triage-progress workflow-task-progress'));
+      }
+      if (label === 'Verify the expanded workflow and business rules' && expansionStatus && !expandingWorkflow) {
+        item.append(element('span', expansionStatus, 'workflow-task-progress'));
       }
       if (label === 'Scenario Triage' && requesting && triageOpen && !state.triage) {
         item.append(element('span', 'Athena is drafting scenarios…', 'triage-progress workflow-task-progress'));
@@ -292,6 +297,7 @@
     activeArea = 'problem';
     promptField.value = inputDrafts.get(draftKey()) ?? '';
     banner.textContent = '';
+    expansionStatus = '';
     triageOpen = !!item.state.triage;
     renderDiagnostic();
     byId('workflow-title').focus();
@@ -380,6 +386,7 @@
       banner.textContent = 'Open Project and enter your AI access code to draft the expanded workflow.';
       return;
     }
+    expansionStatus = '';
     requesting = expandingWorkflow = true;
     byId('diagnostic-send').disabled = true;
     banner.textContent = '';
@@ -392,19 +399,20 @@
           context: { diagram: state.diagram, revision: state.revision, confirmedRevision: state.confirmedRevision,
             brief: state.brief, evaluation: state.evaluation, scenarios } })
       });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error || 'Athena could not expand the workflow.');
+      const result = await response.json().catch(() => null);
+      if (!response.ok || !result?.workflow) {
+        throw new Error(result?.error || 'Athena could not get an expanded workflow from the server. Try this task again.');
+      }
       const pending = firstUnansweredScenario(state.triage);
       const triage = { ...state.triage, confirmed: !pending };
       const expansion = { ...result, source: JSON.stringify(triage),
         verified: !pending && !result.workflow.openDecisions.length };
-      if (saveProblem({ ...state, triage, expansion })) {
-        triageOpen = false;
-        if (pending) banner.textContent = triagePendingMessage({ ...state, triage });
-        else if (!expansion.verified) banner.textContent = 'The diagram is updated. Review its open decisions before verification.';
-      }
+      if (!saveProblem({ ...state, triage, expansion })) throw new Error('Athena could not save the updated diagram in this browser.');
+      triageOpen = false;
+      expansionStatus = pending ? triagePendingMessage({ ...state, triage })
+        : expansion.verified ? '' : 'The diagram is updated. Review its open decisions before verification.';
     } catch (error) {
-      banner.textContent = error.message;
+      expansionStatus = error.message;
     } finally {
       requesting = expandingWorkflow = false;
       byId('diagnostic-send').disabled = false;
@@ -440,20 +448,8 @@
       item.disposition === 'retained' && item.question && !item.answer?.trim());
     if (unanswered.length) {
       detail.append(notes('Scenario decisions still needed', unanswered.map(item => item.id + ' · ' + item.question)));
-      detail.append(taskAction('Open scenario decisions', () => openTriage(state)));
     }
     if (expansion.workflow.openDecisions.length) detail.append(notes('Open decisions', expansion.workflow.openDecisions));
-    if (!expansion.verified) {
-      const verify = taskAction('Verify workflow and business rules', () => {
-        if (saveProblem({ ...state, expansion: { ...expansion, verified: true } })) {
-          render();
-          showExpansion();
-        }
-      });
-      verify.className = 'primary';
-      verify.disabled ||= !!unanswered.length || !!expansion.workflow.openDecisions.length;
-      detail.append(verify);
-    }
     section.append(detail);
     return section;
   }
@@ -609,11 +605,6 @@
     if (expandingWorkflow) {
       panel.append(element('span', 'Athena is updating the diagram and drafting business rules…', 'triage-progress'));
     }
-    if (!stale && !triage.confirmed) {
-      const button = taskAction('Confirm scenario backlog', () => openExpansion(problemState()));
-      button.classList.add('primary', 'triage-confirm');
-      panel.append(button);
-    }
     return panel;
   }
 
@@ -682,19 +673,23 @@
     return section;
   }
 
-  function evaluationView(state) {
+  function evaluationView(state, editable = false) {
     const section = element('section', '', 'workflow-evaluation');
     section.setAttribute('aria-label', 'Problem situation evaluation');
     const fields = [
       ['inaction', 'If we do nothing then…'],
       ['value', 'The value of this change is that…']
     ];
-    if (state.evaluation) {
+    if (state.evaluation && !editable) {
       const statements = element('dl');
       for (const [key, label] of fields) {
         statements.append(element('dt', label), element('dd', state.evaluation[key]));
       }
       section.append(statements);
+    }
+    if (!editable) {
+      section.hidden = !state.evaluation;
+      return section;
     }
     const editor = element('details');
     editor.append(element('summary', state.evaluation ? 'Edit impact and value' : 'Add impact and value'));
@@ -726,6 +721,11 @@
     const state = problemState();
     const isProblem = activeArea === 'problem';
     const isCapability = activeArea === 'capability';
+    const workflowControls = byId('workflow-edit-controls');
+    workflowControls.replaceChildren(...(isProblem ? [evaluationView(state, true)] : []));
+    const triageControls = byId('workflow-triage-controls');
+    triageControls.hidden = !isProblem || !triageOpen;
+    triageControls.replaceChildren(...(isProblem && triageOpen ? [renderTriage(state)] : []));
     const isPending = !!activeArea && !isProblem && !isCapability;
     updateNavigation();
     renderItems(isProblem);
@@ -796,13 +796,13 @@
           if (saveProblem({ ...state, confirmedRevision: state.revision })) render();
         });
         actions.append(confirm);
-        workspace.append(actions);
+        workflowControls.append(actions);
       }
     } else {
       byId('overview-viewport').replaceChildren();
       byId('overview-viewport').style.height = '';
     }
-    if (triageOpen) workspace.append(renderTriage(state));
+
     if (state.turns?.length) {
       const history = element('details', '', 'workflow-notes');
       history.append(element('summary', 'Full conversation'));

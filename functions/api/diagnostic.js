@@ -182,12 +182,11 @@ export async function onRequestPost({ request, env }) {
     ? { reply: string, root: nullable(root), evidence, openQuestion: string }
     : phase === 'capabilities' ? { reply: string, model: nullable(model) } : { reply: string });
 
-  const signal = AbortSignal.timeout(40000);
   async function requestModel(repair) {
     const response = await fetch('https://api.openai.com/v1/responses', {
       method: 'POST',
       headers: { Authorization: `Bearer ${env.OPENAI_API_KEY}`, 'Content-Type': 'application/json' },
-      signal,
+      signal: AbortSignal.timeout(45000),
       body: JSON.stringify({
         model: 'gpt-4.1-mini',
         store: false,
@@ -228,15 +227,24 @@ export async function onRequestPost({ request, env }) {
     let result = await requestModel();
     if (result instanceof Response) return result;
     if (phase === 'expanded-workflow') {
-      const diagram = normalizeWorkflow(result.workflow, 24, 72);
       const ids = new Set(context.scenarios.map(item => item.id));
-      if (!diagram || !Array.isArray(result.rules) || !Array.isArray(result.criteria) ||
-          !result.rules.every(item => ids.has(item.scenarioId) && item.statement?.trim() && item.source?.trim()) ||
-          !result.criteria.every(item => ids.has(item.scenarioId) && item.given?.trim() && item.when?.trim() && item.then?.trim()) ||
-          result.criteria.length !== ids.size || new Set(result.criteria.map(item => item.scenarioId)).size !== ids.size) {
-        return json({ error: 'Athena returned an incomplete expanded workflow. Try again.' }, 502);
+      function validateExpansion(candidate) {
+        const diagram = normalizeWorkflow(candidate.workflow, 24, 72);
+        if (!diagram || !Array.isArray(candidate.rules) || !Array.isArray(candidate.criteria) ||
+            !candidate.rules.every(item => ids.has(item.scenarioId) && item.statement?.trim() && item.source?.trim()) ||
+            !candidate.criteria.every(item => ids.has(item.scenarioId) && item.given?.trim() && item.when?.trim() && item.then?.trim()) ||
+            candidate.criteria.length !== ids.size || new Set(candidate.criteria.map(item => item.scenarioId)).size !== ids.size) return null;
+        return { workflow: diagram, rules: candidate.rules, criteria: candidate.criteria };
       }
-      return json({ workflow: diagram, rules: result.rules, criteria: result.criteria });
+      let expansion = validateExpansion(result);
+      if (!expansion) {
+        result = await requestModel({
+          instruction: 'The draft did not validate. Use one connected, acyclic workflow with exactly one entry, 4–24 steps and at most 72 directed edges. Use exactly one criterion for each supplied scenario ID and no extra IDs. Include text in each rule and criterion field.'
+        });
+        if (result instanceof Response) return result;
+        expansion = validateExpansion(result);
+      }
+      return expansion ? json(expansion) : json({ error: 'Athena could not produce a valid expanded workflow after two attempts. Try the task again.' }, 502);
     }
     if (phase === 'workflow') {
       const earlier = Array.isArray(context.diagram?.openDecisions) ? context.diagram.openDecisions : [];
