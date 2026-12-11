@@ -10,6 +10,8 @@
   const inputDrafts = new Map();
   let activeArea = null;
   let showUseCaseDiagram = false;
+  let showMockups = false;
+  let styleReferenceMessage = '';
   let useCaseCapabilityId = null;
   let triageOpen = false;
   let expandingWorkflow = false;
@@ -99,6 +101,8 @@
 
   function resetProject() {
     inputDrafts.clear();
+    showMockups = false;
+    styleReferenceMessage = '';
     showUseCaseDiagram = false;
     useCaseCapabilityId = null;
     expansionStatus = '';
@@ -183,7 +187,12 @@
           : 'Resolve open questions and confirm the Blue-Sky workflow first.')],
       ['Verify the expanded workflow and business rules', !!currentExpansion(state)?.verified,
         () => openExpansion(state)],
-      ['Wireframe walkthrough (optional)', false, later],
+      ['Mockups', false, () => {
+        showMockups = true;
+        styleReferenceMessage = '';
+        render();
+        byId('mockups-title').focus();
+      }],
       ['Review and approve acceptance tests', false, later],
       ['Review and confirm the Impact Assessment', false, later],
       ['Prepare the handover', false, later]
@@ -332,6 +341,90 @@
       diagram.append(element('p', capability ? 'No use cases are linked to this capability yet.' : 'No use cases yet.'));
     }
     pendingArea.append(diagram);
+  }
+
+  function renderMockups(state) {
+    const reference = state.mockupStyleReference;
+    const file = element('input');
+    file.type = 'file';
+    file.accept = 'image/png,image/jpeg,image/webp';
+    file.hidden = true;
+
+    const task = element('li');
+    task.dataset.status = reference ? 'done' : 'next';
+    const mark = element('span', reference ? '✓' : '●', 'workflow-task-mark');
+    mark.setAttribute('aria-hidden', 'true');
+    const upload = taskAction('Upload style guide', () => file.click());
+    upload.title = reference ? 'Replace the style reference' : 'Choose a screenshot as a style reference';
+    task.append(mark, upload, element('span', reference ? '' : 'Next', 'workflow-task-next'));
+    byId('workflow-task-list').replaceChildren(task);
+    byId('workflow-edit-controls').append(taskAction('Back to workflow', () => selectProblem(selectedProblem().id)), file);
+
+    const title = element('h2', 'Mockups');
+    title.id = 'mockups-title';
+    title.tabIndex = -1;
+    pendingArea.append(title, element('p', useCaseName(selectedProblem())));
+    if (reference) {
+      const figure = element('figure', '', 'mockup-reference');
+      const image = element('img');
+      image.src = reference.dataUrl;
+      image.alt = 'Style reference for ' + useCaseName(selectedProblem());
+      figure.append(image, element('figcaption', reference.name));
+      pendingArea.append(figure);
+    } else {
+      pendingArea.append(element('p', 'Upload a screenshot of the screen you’re changing or an existing screen whose style you want to follow.'));
+    }
+    const message = element('p', styleReferenceMessage, 'mockup-upload-status');
+    message.setAttribute('role', 'status');
+    pendingArea.append(message);
+    file.addEventListener('change', async () => {
+      const selectedFile = file.files[0];
+      if (!selectedFile || requesting) return;
+      requesting = true;
+      upload.disabled = true;
+      message.textContent = 'Preparing the style reference…';
+      try {
+        const reference = await prepareStyleReference(selectedFile);
+        if (problemState() === state && saveProblem({ ...state, mockupStyleReference: reference })) {
+          styleReferenceMessage = 'Style reference saved with this use case.';
+        } else {
+          throw new Error('Athena could not save the style reference. Try a smaller image.');
+        }
+      } catch (error) {
+        styleReferenceMessage = error.message;
+      } finally {
+        requesting = false;
+        render();
+        byId('mockups-title')?.focus();
+      }
+    });
+  }
+
+  async function prepareStyleReference(file) {
+    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size > 20 * 1024 * 1024) {
+      throw new Error('Choose a PNG, JPEG or WebP screenshot up to 20 MB.');
+    }
+    const image = await createImageBitmap(file).catch(() => {
+      throw new Error('Athena could not read this image. Choose a different screenshot.');
+    });
+    try {
+      const canvas = element('canvas');
+      const context = canvas.getContext('2d', { alpha: false });
+      if (!context) throw new Error('This browser could not prepare the screenshot.');
+      for (const maxSize of [1600, 1200, 900, 650, 450]) {
+        const scale = Math.min(1, maxSize / Math.max(image.width, image.height));
+        canvas.width = Math.max(1, Math.round(image.width * scale));
+        canvas.height = Math.max(1, Math.round(image.height * scale));
+        context.fillStyle = '#fff';
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        context.drawImage(image, 0, 0, canvas.width, canvas.height);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+        if (dataUrl.length <= 450000) return { name: file.name, dataUrl };
+      }
+      throw new Error('Athena could not fit this screenshot into the project. Choose a smaller image.');
+    } finally {
+      image.close();
+    }
   }
 
   function renderCapabilityTasks() {
@@ -845,16 +938,17 @@
   function render() {
     const state = problemState();
     const isUseCaseDiagram = activeArea === 'problem' && showUseCaseDiagram;
-    const isProblem = activeArea === 'problem' && !isUseCaseDiagram;
+    const isMockups = activeArea === 'problem' && showMockups && !isUseCaseDiagram;
+    const isProblem = activeArea === 'problem' && !isUseCaseDiagram && !isMockups;
     const isCapability = activeArea === 'capability';
     const workflowControls = byId('workflow-edit-controls');
     workflowControls.replaceChildren(...(isProblem ? [evaluationView(state, true)] : []));
     const isPending = !!activeArea && !isProblem && !isCapability;
     updateNavigation();
-    renderItems(isProblem || isUseCaseDiagram);
+    renderItems(isProblem || isUseCaseDiagram || isMockups);
     workspace.hidden = !isProblem;
     intake.hidden = !isProblem || !!state.brief;
-    byId('workflow-tasks').hidden = !isProblem && !isCapability;
+    byId('workflow-tasks').hidden = !isProblem && !isCapability && !isMockups;
     if (isProblem) renderTasks(state);
     if (isCapability) renderCapabilityTasks();
     capabilityWorkspace.hidden = !isCapability;
@@ -873,6 +967,7 @@
     if (!isProblem) {
       pendingArea.replaceChildren();
       if (isUseCaseDiagram) renderUseCaseDiagram();
+      else if (isMockups) renderMockups(state);
       else if (isPending) {
         const label = areaButtons.find(button => button.dataset.area === activeArea)?.textContent;
         pendingArea.append(element('h2', label), element('p', 'This area is not available yet.'));
@@ -1005,6 +1100,13 @@
         typeof state.evaluation.inaction !== 'string' || typeof state.evaluation.value !== 'string')) {
       throw new Error('The saved impact and value statements are invalid.');
     }
+    if (state.mockupStyleReference !== undefined && (
+        typeof state.mockupStyleReference?.name !== 'string' ||
+        typeof state.mockupStyleReference?.dataUrl !== 'string' ||
+        state.mockupStyleReference.dataUrl.length > 450000 ||
+        !/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(state.mockupStyleReference.dataUrl))) {
+      throw new Error('The saved mockup style reference is invalid.');
+    }
     if (state.triage !== undefined && (!state.triage || !Number.isInteger(state.triage.workflowRevision) ||
         !Array.isArray(state.triage.scenarios) || !state.triage.scenarios.every(item =>
           typeof item?.id === 'string' && typeof item.title === 'string' && Array.isArray(item.steps) &&
@@ -1024,11 +1126,12 @@
 
   function selectProblem(id) {
     const items = problemItems();
-    if (requesting || (!showUseCaseDiagram && selectedProblem()?.id === id) || !items.some(item => item.id === id)) return;
+    if (requesting || (!showUseCaseDiagram && !showMockups && selectedProblem()?.id === id) || !items.some(item => item.id === id)) return;
     inputDrafts.set(draftKey(), promptField.value);
     const namedItems = items.map(item => item.id === id ? { ...item, useCaseName: useCaseName(item) } : item);
     if (!saveItems(namedItems, id)) { renderItems(true); return; }
     showUseCaseDiagram = false;
+    showMockups = false;
     promptField.value = inputDrafts.get(draftKey()) ?? '';
     banner.textContent = '';
     triageOpen = !!problemState().triage && !currentExpansion(problemState());
@@ -1077,6 +1180,7 @@
       })) return;
       if (activeArea) inputDrafts.set(draftKey(), promptField.value);
       activeArea = button.dataset.area;
+      showMockups = false;
       showUseCaseDiagram = activeArea === 'problem';
       useCaseCapabilityId = null;
       promptField.value = inputDrafts.get(draftKey()) ?? '';
