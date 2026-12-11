@@ -62,6 +62,7 @@ function validateDocument(value) {
         (!Array.isArray(value.manualCapabilities) || !capabilityList(value.manualCapabilities)))) {
     throw new Error('The selected folder contains an unreadable Athena project file.');
   }
+  if (diagnostic.workflow !== undefined) window.athenaWorkflow?.validateSaved(diagnostic.workflow);
   return value;
 }
 
@@ -306,6 +307,7 @@ async function openFolderProject(handle, existing) {
   putProject({ ...existing, folder: { name: handle.name, syncedRevision: existing.revision } }, existing.id);
   folderHandle = handle;
   newProjectDraft = null;
+  byId('project-type-row').hidden = true;
   promptField.value = '';
   banner.textContent = '';
   saveMessage.textContent = '';
@@ -421,7 +423,8 @@ saveButton.addEventListener('click', async () => {
       throw new Error('The project file changed or moved. Your browser copy is still saved.');
     }
     if (!project.diagnostic.root?.definition) {
-      saveMessage.textContent = 'Project saved. Add a Root Definition to save it as a separate file.';
+      saveMessage.textContent = project.diagnostic.workflow ? 'Workflow project saved to ' + handle.name + '.'
+        : 'Project saved. Add a Root Definition to save it as a separate file.';
       return;
     }
     await writeRootDefinition(handle, project);
@@ -445,7 +448,8 @@ async function createProject() {
   await queue.catch(() => {});
   const next = {
     id, name, revision, manualCapabilities: [],
-    diagnostic: { turns: [], root: null, rootApproved: false, draft: null, approved: null }
+    diagnostic: { turns: [], root: null, rootApproved: false, draft: null, approved: null,
+      ...(byId('project-type').value === 'workflow' ? { workflow: { brief: '', revision: 0, diagram: null, confirmedRevision: null } } : {}) }
   };
   const existing = await readFolderProject(handle);
   if (existing && (existing.id !== id || existing.revision !== revision)) {
@@ -456,6 +460,7 @@ async function createProject() {
   putProject({ ...next, folder: { name: handle.name, syncedRevision: revision } }, id);
   folderHandle = handle;
   newProjectDraft = null;
+  byId('project-type-row').hidden = true;
   promptField.value = '';
   banner.textContent = '';
   saveMessage.textContent = '';
@@ -475,6 +480,8 @@ byId('new-project').addEventListener('click', () => {
   })) return;
   newProjectDraft = { id: crypto.randomUUID(), revision: crypto.randomUUID(), handle: null };
   projectName.value = '';
+  byId('project-type').value = 'diagnostic';
+  byId('project-type-row').hidden = false;
   renderLocation();
   storageMessage.textContent = '';
   projectName.focus();
@@ -496,6 +503,7 @@ settings.addEventListener('cancel', event => { if (choosing || creating) event.p
 settings.addEventListener('close', () => {
   if (!newProjectDraft) return;
   newProjectDraft = null;
+  byId('project-type-row').hidden = true;
   projectName.value = activeProject().name;
   storageMessage.textContent = '';
   renderLocation();

@@ -39,6 +39,26 @@
 #diagnostic-history summary{cursor:pointer;font-weight:600}
 #diagnostic-history .transcript{margin:12px 0 0}
 @media(min-width:801px){.shell{grid-template-columns:minmax(235px,300px) minmax(0,1fr)}}
+#workflow-workspace .workflow-top{padding:24px;border-bottom:1px solid #dce0eb}
+#project-type-row[hidden]{display:none}
+#workflow-intake{margin-bottom:14px}
+.workflow-top h2{margin:0 0 6px}
+.workflow-top p{white-space:pre-wrap}
+.workflow-top .workflow-reply{margin-top:12px}
+.workflow-notes{padding:20px 24px;display:grid;gap:14px}
+.workflow-notes h3{margin:0 0 6px;font-size:15px}
+.workflow-notes ul{margin:0;padding-left:22px}
+.workflow-actions{padding:0 24px 24px}
+.workflow-diagram{position:relative;display:grid;gap:52px;padding:26px 16px;background:#fafbfe;min-height:0}
+.workflow-rank{display:flex;justify-content:center;gap:18px;z-index:1}
+.workflow-step{flex:1 1 0;min-width:0;max-width:220px;padding:10px 12px;background:#fff;border:1px solid #8799b8;border-radius:8px;text-align:center;overflow-wrap:anywhere}
+.workflow-step small{display:block;color:#54617a}
+.workflow-decision{background:#fff5da;border-color:#a17b25}
+.workflow-outcome{background:#eaf5ef;border-color:#4a8669}
+.workflow-lines{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
+.workflow-lines path{stroke:#7284a5;stroke-width:1.5;fill:none}
+.workflow-lines text{font:11px system-ui,sans-serif;fill:#172239;paint-order:stroke;stroke:#fafbfe;stroke-width:4px}
+.overview-viewport .canvas.workflow-diagram{display:grid;gap:52px;padding:26px 16px;min-height:0}
 header #save-project,header #open-settings{margin-left:8px;background:#263552;border-color:#647492;color:#fff}
 header #save-project-status{min-width:0;overflow-wrap:anywhere;color:#d5ddf0;font-size:13px}
 .workspace-sidebar{display:flex;flex-direction:column;gap:20px}
@@ -83,6 +103,7 @@ header #save-project-status{min-width:0;overflow-wrap:anywhere;color:#d5ddf0;fon
 <aside class="workspace-sidebar">
 <section id="diagnostic" aria-labelledby="diagnostic-heading">
 <h2 id="diagnostic-heading">Ask Athena</h2>
+<p id="workflow-intake" hidden></p>
 <form id="diagnostic-prompt">
 <label>Your message<textarea id="diagnostic-message" rows="3" maxlength="4000" required placeholder="Describe the business you want to model."></textarea></label>
 <button class="primary" id="diagnostic-send">Send to Athena</button>
@@ -95,6 +116,7 @@ header #save-project-status{min-width:0;overflow-wrap:anywhere;color:#d5ddf0;fon
 </section>
 </aside>
 <main id="model">
+<section id="workflow-workspace" class="panel" aria-labelledby="workflow-title" hidden></section>
 <div class="diagnostic-results">
 <section class="panel diagnostic diagnostic-summary" id="diagnostic-summary" aria-labelledby="diagnostic-summary-title" hidden>
 <h2 id="diagnostic-summary-title">Diagnostic summary</h2>
@@ -109,7 +131,7 @@ header #save-project-status{min-width:0;overflow-wrap:anywhere;color:#d5ddf0;fon
 <form class="panel diagnostic" id="diagnostic-root" hidden></form>
 <form class="panel diagnostic" id="diagnostic-model" hidden></form>
 </div>
-<section class="panel" aria-labelledby="heading">
+<section id="capability-workspace" class="panel" aria-labelledby="heading">
 <div class="toolbar"><div><h1 id="heading">Capability Model</h1><p id="canvas-project">Obsidian Athena</p></div><div class="diagnostic-actions"><button id="view-original-model" hidden>View Athena sample</button><button id="view-diagnostic-model" hidden>View approved model</button><button class="primary" id="add">Add capability</button></div></div>
 <div class="model-layout">
 <div class="canvas" id="card-canvas">
@@ -209,7 +231,7 @@ function render() {
   status.textContent = modelAvailable ? 'Changes are saved in this browser.' : 'The saved model could not be read. Editing is unavailable.';
 }
 function renderOverview() {
-  const source = document.querySelector('main .canvas:not([hidden])');
+  const source = [...document.querySelectorAll('main .canvas:not([hidden])')].find(element => element.clientWidth);
   const viewport = document.getElementById('overview-viewport');
   if (!source?.clientWidth || !viewport.clientWidth) return;
   const copy = source.cloneNode(true);
@@ -293,6 +315,11 @@ render();
 <div class="storage-actions"><button id="new-project" type="button">New</button><button id="open-project" type="button">Open project</button></div>
 <form id="project-settings-form">
 <label>AI access code<input id="diagnostic-code" type="password" maxlength="256" autocomplete="off"></label>
+<label id="project-type-row" hidden>Start with
+<select id="project-type">
+<option value="diagnostic">Diagnostic</option>
+<option value="workflow">Problem Situation</option>
+</select></label>
 <label>Project name<input id="project-name" maxlength="120" required></label>
 <label for="storage-location">Project location</label>
 <div class="location-row">
@@ -315,5 +342,6 @@ render();
 <script src="diagnostic-ui.js"></script>
 <script src="project-storage.js"></script>
 <script src="capability-canvas.js"></script>
+<script src="workflow-discovery.js"></script>
 </body>
 </html>

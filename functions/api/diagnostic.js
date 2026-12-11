@@ -17,6 +17,15 @@ verb-led names and short value descriptions. Avoid screens, steps and implementa
 Only return a replacement model when proposing a complete draft, including retained capabilities.
 For unrelated input, ask the user to return to the current diagnostic step.`;
 
+const workflowInstructions = `Facilitate Obsidian Workflow Discovery for a Problem Situation.
+On the first substantive description, play it back as a draft high-level Blue-Sky activity diagram of 4–12 steps.
+Use the PO's desired workflow, actors, trigger and outcomes. Use brief verb-led action labels and explicit decision labels.
+Return edges between numbered steps (1-based); edges only go to later steps. Label decision branches and connect each step.
+Record stated exclusions. Flag material assumptions and unresolved decisions. Ask the PO to confirm or correct the draft.
+For a voucher change, preserve acquisition as out of scope when stated and ask when redemption takes effect if unresolved.
+When the PO supplies a correction, return the complete revised diagram with retained scope and updated decisions.
+Only the separate Confirm workflow action in the UI can approve a diagram. Stay within high-level discovery.`;
+
 const string = { type: 'string' };
 function object(properties) {
   return { type: 'object', properties, required: Object.keys(properties), additionalProperties: false };
@@ -36,6 +45,16 @@ const evidence = object(Object.fromEntries(
 ));
 const model = object({
   capabilities: { type: 'array', items: object({ name: string, description: string }) }
+});
+
+const workflow = object({
+  title: string,
+  steps: { type: 'array', items: object({
+    label: string, role: string, kind: { type: 'string', enum: ['activity', 'decision', 'outcome'] }
+  }) },
+  edges: { type: 'array', items: object({ from: { type: 'integer' }, to: { type: 'integer' }, label: string }) },
+  exclusions: { type: 'array', items: string },
+  openDecisions: { type: 'array', items: string }
 });
 
 function json(data, status = 200) {
@@ -73,14 +92,15 @@ export async function onRequestPost({ request, env }) {
   }
 
   const { phase, context, message } = input ?? {};
-  if (!['root', 'baseline', 'guardrails', 'capabilities'].includes(phase) || !context || typeof context !== 'object' ||
+  if (!['root', 'baseline', 'guardrails', 'capabilities', 'workflow'].includes(phase) || !context || typeof context !== 'object' ||
       typeof message !== 'string' || !message.trim() || message.length > 4000 ||
-      (phase !== 'root' && !context.approvedRoot?.definition?.trim?.()) ||
+      (!['root', 'workflow'].includes(phase) && !context.approvedRoot?.definition?.trim?.()) ||
       (phase === 'capabilities' && (!context.baseline || !context.guardrails))) {
     return json({ error: 'Enter a message and approve the Root Definition before requesting capabilities.' }, 400);
   }
 
-  const schema = object(phase === 'root'
+  const schema = object(phase === 'workflow' ? { reply: string, workflow: nullable(workflow) }
+    : phase === 'root'
     ? { reply: string, root: nullable(root), evidence, openQuestion: string }
     : phase === 'capabilities' ? { reply: string, model: nullable(model) } : { reply: string });
 
@@ -92,7 +112,7 @@ export async function onRequestPost({ request, env }) {
       body: JSON.stringify({
         model: 'gpt-4.1-mini',
         store: false,
-        instructions: diagnostic + '\nCurrent phase: ' + phase,
+        instructions: phase === 'workflow' ? workflowInstructions : diagnostic + '\nCurrent phase: ' + phase,
         input: JSON.stringify({ context, message }),
         max_output_tokens: 2200,
         text: { format: { type: 'json_schema', name: 'athena_diagnostic', strict: true, schema } }

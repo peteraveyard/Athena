@@ -140,6 +140,7 @@ function renderCheckpoint(phase) {
 }
 
 function renderDiagnostic() {
+  if (window.athenaWorkflow?.render()) return;
   const { turns, root, rootApproved, draft, approved } = diagnosticState;
   diagnosticSummary.hidden = !turns.length && !root;
   diagnosticHistory.hidden = !turns.length;
@@ -284,6 +285,10 @@ modelForm.addEventListener('submit', event => {
 promptForm.addEventListener('submit', async event => {
   event.preventDefault();
   if (requesting) return;
+  if (diagnosticState.workflow && window.athenaWorkflow) {
+    await window.athenaWorkflow.send();
+    return;
+  }
   const message = promptField.value.trim();
   if (!message) return;
   if (!accessField.value) {
