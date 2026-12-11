@@ -150,7 +150,7 @@ function renderDiagnostic() {
     : draft ? 'Draft capabilities ready for review'
     : rootApproved ? 'Elicit capabilities'
     : root ? 'Root Definition ready for review' : 'Defining the Root Definition';
-  diagnosticReply.textContent = turns.findLast(turn => turn.speaker === 'Athena')?.message ?? '';
+  diagnosticReply.textContent = turns.findLast(turn => turn.speaker === 'Athena' && (turn.phase ?? 'root') === phase)?.message ?? '';
 
   renderCheckpoint(phase);
   transcript.replaceChildren();
@@ -331,7 +331,7 @@ promptForm.addEventListener('submit', async event => {
     if (!response.ok) throw new Error(result.error);
     const next = {
       ...draft,
-      turns: [...draft.turns, { speaker: 'You', message }, { speaker: 'Athena', message: result.reply }]
+      turns: [...draft.turns, { speaker: 'You', message }, { speaker: 'Athena', message: result.reply, phase }]
     };
     if (phase === 'root') {
       if (result.evidence) next.evidence = result.evidence;
