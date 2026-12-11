@@ -189,9 +189,14 @@ body:has(.project-items:not([hidden])) .shell{min-height:calc(100vh - 162px)}
 .information-associations .information-multiplicity{font-weight:700}
 .information-glossary{margin:14px 0}
 .information-glossary summary{cursor:pointer;font-weight:600}
-#information-questions{margin-top:16px}
-#information-questions>p{margin:0 0 12px}
-#information-questions label{margin:12px 0 4px;max-width:56rem}
+.related-model-questions{margin-top:16px}
+.related-model-questions>p{margin:0 0 12px}
+.related-model-questions label{margin:12px 0 4px;max-width:56rem}
+.component-stereotype{text-align:center;padding-top:7px;color:#52658a;font-size:12px}
+.messaging-sequence{display:block}
+.messaging-sequence rect{fill:#e6edf8;stroke:#52658a}
+.messaging-sequence path,.messaging-sequence line{fill:none;stroke:#52658a;stroke-width:1.5}
+.messaging-sequence text{font:13px system-ui,sans-serif;fill:#172239;paint-order:stroke;stroke:#f8fafd;stroke-width:4px}
 </style>
 </head>
 <body>
@@ -450,6 +455,6 @@ render();
 <script src="diagnostic-ui.js?v=project-areas"></script>
 <script src="project-storage.js?v=linked-capability"></script>
 <script src="capability-canvas.js?v=use-case-drilldown"></script>
-<script src="workflow-discovery.js?v=information-task-labels"></script>
+<script src="workflow-discovery.js?v=component-messaging"></script>
 </body>
 </html>

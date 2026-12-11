@@ -11,7 +11,9 @@
   let activeArea = null;
   let showUseCaseDiagram = false;
   let relatedView = 'workflow';
-  let informationStatus = '';
+  let modelStatus = '';
+  const modelViews = ['information', 'component', 'messaging'];
+  const modelTitles = { information: 'Information Model', component: 'Component Model', messaging: 'Messaging Model' };
   let styleReferenceMessage = '';
   let useCaseCapabilityId = null;
   let triageOpen = false;
@@ -103,7 +105,7 @@
   function resetProject() {
     inputDrafts.clear();
     relatedView = 'workflow';
-    informationStatus = '';
+    modelStatus = '';
     styleReferenceMessage = '';
     showUseCaseDiagram = false;
     useCaseCapabilityId = null;
@@ -352,28 +354,29 @@
       ['workflow', 'Workflow'], ['mockup', 'Mockup'], ['information', 'Information'],
       ['component', 'Component'], ['messaging', 'Messaging']
     ]) {
-      const enabled = ['workflow', 'mockup', 'information'].includes(view);
       const link = element('button', label);
       link.type = 'button';
-      link.disabled = !enabled || requesting;
+      link.disabled = requesting;
       if (relatedView === view) link.setAttribute('aria-current', 'page');
-      if (enabled) link.addEventListener('click', () => {
+      link.addEventListener('click', () => {
         if (requesting || relatedView === view) return;
         relatedView = view;
+        modelStatus = '';
         render();
-        byId({ workflow: 'workflow-title', mockup: 'mockups-title', information: 'information-title' }[view])?.focus();
+        byId({ workflow: 'workflow-title', mockup: 'mockups-title', information: 'information-title', component: 'component-title', messaging: 'messaging-title' }[view])?.focus();
       });
       nav.append(link);
     }
     return nav;
   }
 
-  function renderInformation(state) {
-    const model = state.informationModel;
-    const heading = element('h2', 'Information Model');
-    heading.id = 'information-title';
+  function renderRelatedModel(state, view) {
+    const model = state[view + 'Model'];
+    const answers = state[view + 'Answers'] ?? [];
+    const heading = element('h2', modelTitles[view]);
+    heading.id = view + '-title';
     heading.tabIndex = -1;
-    const message = element('p', informationStatus, requesting ? 'triage-progress' : '');
+    const message = element('p', modelStatus, requesting ? 'triage-progress' : '');
     message.setAttribute('role', 'status');
     pendingArea.append(heading, element('p', useCaseName(selectedProblem())), relatedModelLinks(), message);
     const row = element('li');
@@ -381,26 +384,26 @@
     const mark = element('span', model ? '✓' : '●', 'workflow-task-mark');
     mark.setAttribute('aria-hidden', 'true');
     row.append(mark, taskAction('Build model',
-      () => buildInformationModel(state)), element('span', model ? '' : 'Next', 'workflow-task-next'));
-    if (requesting) row.append(element('span', 'Building information model…', 'triage-progress workflow-task-progress'));
+      () => buildRelatedModel(state, view)), element('span', model ? '' : 'Next', 'workflow-task-next'));
+    if (requesting) row.append(element('span', modelStatus, 'triage-progress workflow-task-progress'));
     const tasks = [row];
-    if (model?.openQuestions.length || state.informationAnswers?.length) {
+    if (model?.openQuestions.length || answers.length) {
       const update = element('li');
-      const done = !model?.openQuestions.length && state.informationAnswers?.every(item => item.applied);
+      const done = !model?.openQuestions.length && answers.every(item => item.applied);
       update.dataset.status = done ? 'done' : 'next';
       const mark = element('span', done ? '✓' : '●', 'workflow-task-mark');
       mark.setAttribute('aria-hidden', 'true');
       update.append(mark, taskAction('Update model', () => {
         const latest = problemState();
-        if (latest.informationAnswers?.some(item => !item.applied)) {
-          buildInformationModel(latest, true);
+        if (latest[view + 'Answers']?.some(item => !item.applied)) {
+          buildRelatedModel(latest, view, true);
         } else {
-          const question = byId('information-questions')?.querySelector('textarea');
+          const question = byId(view + '-questions')?.querySelector('textarea');
           if (question) {
             question.focus();
             question.scrollIntoView({ block: 'center' });
           } else {
-            byId('information-title')?.focus();
+            byId(view + '-title')?.focus();
           }
         }
       }));
@@ -409,23 +412,25 @@
     byId('workflow-task-list').replaceChildren(...tasks);
     if (!model) return;
 
-    pendingArea.append(informationClassDiagram(model));
-    const glossary = element('details', '', 'information-glossary');
-    glossary.append(element('summary', 'Class and attribute definitions'));
-    for (const item of model.entities) {
-      glossary.append(element('h4', item.name), element('p', item.description));
-      const attributes = element('dl');
-      for (const attribute of item.attributes) {
-        attributes.append(element('dt', attribute.name), element('dd', attribute.description));
-      }
-      glossary.append(attributes);
+    pendingArea.append(view === 'messaging' ? messagingSequenceDiagram(model) : informationClassDiagram(model, view));
+    if (view !== 'messaging') {
+      const glossary = element('details', '', 'information-glossary');
+      glossary.append(element('summary', view === 'component' ? 'Component responsibilities' : 'Class and attribute definitions'));
+      for (const item of model.entities) {
+        glossary.append(element('h4', item.name), element('p', item.description));
+        const attributes = element('dl');
+        for (const attribute of item.attributes) {
+          attributes.append(element('dt', attribute.name), element('dd', attribute.description));
+        }
+        glossary.append(attributes);
     }
     pendingArea.append(glossary);
-    if (model.openQuestions.length) pendingArea.append(informationQuestions(state, model));
-    const applied = state.informationAnswers?.filter(item => item.applied) ?? [];
+    }
+    if (model.openQuestions.length) pendingArea.append(relatedModelQuestions(state, model, view));
+    const applied = answers.filter(item => item.applied);
     if (applied.length) {
       const details = element('details', '', 'information-glossary');
-      details.append(element('summary', 'Applied information decisions'));
+      details.append(element('summary', 'Applied ' + view + ' decisions'));
       const list = element('dl');
       for (const item of applied) list.append(element('dt', item.question), element('dd', item.answer));
       details.append(list);
@@ -435,26 +440,27 @@
 
   function informationQuestions(state, model) {
     const section = element('section');
-    section.id = 'information-questions';
-    section.append(element('h3', 'Open information questions'),
+    section.id = view + '-questions';
+    section.className = 'related-model-questions';
+    section.append(element('h3', 'Open ' + view + ' questions'),
       element('p', 'Answer the questions you can, then select Update model in the task list.'));
     const itemId = selectedProblem()?.id;
     for (const question of model.openQuestions) {
       const key = decisionKey(question);
-      const saved = state.informationAnswers?.find(item => decisionKey(item.question) === key);
+      const saved = state[view + 'Answers']?.find(item => decisionKey(item.question) === key);
       const answer = field(question, saved?.answer ?? '', true, 1200);
       answer.input.readOnly = requesting;
       const status = element('p', saved?.answer ? 'Answer saved. Ready to update.' : '');
       status.setAttribute('role', 'status');
       answer.input.addEventListener('change', () => {
         const latest = problemState();
-        if (requesting || selectedProblem()?.id !== itemId || latest.informationModel !== model) return;
+        if (requesting || selectedProblem()?.id !== itemId || latest[view + 'Model'] !== model) return;
         const value = answer.input.value.trim();
-        const answers = latest.informationAnswers ?? [];
+        const answers = latest[view + 'Answers'] ?? [];
         if (value === (answers.find(item => decisionKey(item.question) === key)?.answer ?? '')) return;
         const next = answers.filter(item => decisionKey(item.question) !== key);
         if (value) next.push({ question, answer: value, applied: false });
-        status.textContent = saveProblem({ ...latest, informationAnswers: next })
+        status.textContent = saveProblem({ ...latest, [view + 'Answers']: next })
           ? (value ? 'Answer saved. Ready to update.' : 'Answer cleared.')
           : 'Athena could not save this answer. Try again.';
       });
@@ -463,14 +469,15 @@
     return section;
   }
 
-  function informationClassDiagram(model) {
+  function informationClassDiagram(model, view) {
     const section = element('section', '', 'information-class-diagram');
     section.id = 'information-entities';
-    const heading = element('h3', 'UML class diagram');
+    const title = view === 'component' ? 'UML component diagram' : 'UML class diagram';
+    const heading = element('h3', title);
     const viewport = element('div', '', 'information-diagram-scroll');
     viewport.tabIndex = 0;
     viewport.setAttribute('role', 'region');
-    viewport.setAttribute('aria-label', 'UML class diagram');
+    viewport.setAttribute('aria-label', title);
     const canvas = element('div', '', 'information-diagram-canvas');
     const boxWidth = 230;
     const gap = 96;
@@ -482,6 +489,7 @@
     const classes = element('div', '', 'information-classes');
     for (const item of model.entities) {
       const card = element('section', '', 'information-class');
+      if (view === 'component') card.append(element('div', '«component»', 'component-stereotype'));
       card.append(element('h4', item.name));
       const attributes = element('ul');
       for (const attribute of item.attributes) {
@@ -519,7 +527,8 @@
         const to = port(relation.to);
         const lane = 25 + index * 40;
         const path = svgElement('path', { d: 'M ' + from + ' ' + height + ' V ' + lane +
-          ' H ' + to + ' V ' + height });
+          ' H ' + to + ' V ' + height + (view === 'component' ? ' m -4 -6 l 4 6 l 4 -6' : ''),
+          'stroke-dasharray': view === 'component' ? '5 3' : 'none' });
         const description = svgElement('title');
         description.textContent = relation.from + ' ' + relation.label + ' ' + relation.to;
         path.append(description);
@@ -536,47 +545,108 @@
     return section;
   }
 
-  async function buildInformationModel(state, updating = false) {
+  function messagingSequenceDiagram(model) {
+    const section = element('section', '', 'information-class-diagram');
+    section.append(element('h3', 'UML sequence diagram'));
+    const select = element('select');
+    const label = element('label', 'Message flow');
+    label.append(select);
+    model.flows.forEach((flow, index) => {
+      const option = element('option', flow.title);
+      option.value = String(index);
+      select.append(option);
+    });
+    const viewport = element('div', '', 'information-diagram-scroll');
+    viewport.tabIndex = 0;
+    viewport.setAttribute('role', 'region');
+    viewport.setAttribute('aria-label', 'UML sequence diagram');
+    function draw() {
+      const flow = model.flows[Number(select.value)];
+      const participants = model.participants.filter(name => flow.messages.some(message => message.from === name || message.to === name));
+      const gap = 230;
+      const width = participants.length * gap + 48;
+      const height = flow.messages.length * 64 + 96;
+      const diagram = svgElement('svg', { width, height, viewBox: '0 0 ' + width + ' ' + height,
+        class: 'messaging-sequence', role: 'img', 'aria-label': flow.title });
+      const centers = new Map(participants.map((name, index) => [name, 24 + gap * (index + 0.5)]));
+      for (const [name, x] of centers) {
+        diagram.append(svgElement('rect', { x: x - 103, y: 12, width: 206, height: 42 }),
+          svgElement('line', { x1: x, y1: 54, x2: x, y2: height - 14, 'stroke-dasharray': '5 5' }));
+        const text = svgElement('text', { x, y: 38, 'text-anchor': 'middle' });
+        text.textContent = name;
+        diagram.append(text);
+      }
+      flow.messages.forEach((message, index) => {
+        const from = centers.get(message.from), to = centers.get(message.to);
+        const y = 88 + index * 64;
+        const self = from === to;
+        const tail = self ? to + 8 : to + (to > from ? -8 : 8);
+        const path = self ? 'M ' + from + ' ' + y + ' h 48 v 18 H ' + to : 'M ' + from + ' ' + y + ' H ' + to;
+        const arrowY = y + (self ? 18 : 0);
+        diagram.append(svgElement('path', { d: path, 'stroke-dasharray': message.kind === 'response' ? '5 4' : 'none' }),
+          svgElement('path', { d: 'M ' + tail + ' ' + (arrowY - 4) + ' L ' + to + ' ' + arrowY + ' L ' + tail + ' ' + (arrowY + 4) }));
+        const text = svgElement('text', { x: self ? from + 8 : (from + to) / 2,
+          y: y - 8, 'text-anchor': self ? 'start' : 'middle' });
+        text.textContent = message.label;
+        const full = svgElement('title');
+        full.textContent = message.from + ' → ' + message.to + ' · ' + message.label;
+        text.append(full);
+        diagram.append(text);
+      });
+      viewport.replaceChildren(diagram);
+    }
+    select.addEventListener('change', draw);
+    section.append(label, viewport);
+    draw();
+    return section;
+  }
+
+  async function buildRelatedModel(state, view, updating = false) {
+    const modelKey = view + 'Model';
+    const answersKey = view + 'Answers';
+    const label = view + ' model';
     if (requesting || problemState() !== state) return;
     if (!accessField.value || !state.diagram) {
-      informationStatus = !state.diagram ? 'Draft the use-case workflow before building its information model.'
-        : 'Enter the AI access code under Project to build the information model.';
+      modelStatus = !state.diagram ? 'Draft the use-case workflow before building this model.'
+        : 'Enter the AI access code under Project to build this model.';
       render();
-      byId('information-title')?.focus();
+      byId(view + '-title')?.focus();
       return;
     }
     const expansion = currentExpansion(state);
     requesting = true;
-    informationStatus = updating ? 'Athena is updating the information model…' : 'Athena is building the information model…';
+    modelStatus = updating ? 'Athena is updating the ' + label + '…' : 'Athena is building the ' + label + '…';
     try {
       render();
       const response = await fetch('/api/diagnostic', {
         method: 'POST',
         signal: AbortSignal.timeout(55000),
         headers: { 'Content-Type': 'application/json', 'X-Athena-Access-Code': accessField.value },
-        body: JSON.stringify({ phase: 'information-model', message: updating ? 'Update the information model using the saved answers.' : 'Draft the logical information model for this use case.',
+        body: JSON.stringify({ phase: view + '-model', message: updating ? 'Update the ' + label + ' using the saved answers.' : 'Draft the logical ' + label + ' for this use case.',
           context: { useCase: useCaseName(selectedProblem()), brief: state.brief, evaluation: state.evaluation,
             diagram: expansion?.workflow ?? state.diagram,
             scenarios: state.triage?.scenarios.filter(item => item.disposition === 'retained') ?? [],
-            rules: expansion?.rules ?? [], currentModel: state.informationModel,
-            decisionAnswers: (state.informationAnswers ?? []).map(({ question, answer }) => ({ question, answer })) } })
+            rules: expansion?.rules ?? [], currentModel: state[modelKey],
+            informationModel: view === 'information' ? undefined : state.informationModel,
+            componentModel: view === 'messaging' ? state.componentModel : undefined,
+            decisionAnswers: (state[answersKey] ?? []).map(({ question, answer }) => ({ question, answer })) } })
       });
-      const informationModel = await response.json().catch(() => null);
-      if (!response.ok || !informationModel?.entities?.length) {
-        throw new Error(informationModel?.error || 'Athena could not build the information model. Try again.');
+      const model = await response.json().catch(() => null);
+      if (!response.ok || !(view === 'messaging' ? model?.participants?.length : model?.entities?.length)) {
+        throw new Error(model?.error || 'Athena could not build the ' + label + '. Try again.');
       }
-      const informationAnswers = (state.informationAnswers ?? []).map(item => ({ ...item, applied: true }));
-      const answered = new Set(informationAnswers.map(item => decisionKey(item.question)));
-      informationModel.openQuestions = informationModel.openQuestions.filter(question => !answered.has(decisionKey(question)));
-      if (!saveProblem({ ...state, informationModel, informationAnswers })) throw new Error('Athena could not save the information model.');
-      informationStatus = updating ? 'Information model updated and saved.' : 'Draft information model saved with this use case.';
+      const answers = (state[answersKey] ?? []).map(item => ({ ...item, applied: true }));
+      const answered = new Set(answers.map(item => decisionKey(item.question)));
+      model.openQuestions = model.openQuestions.filter(question => !answered.has(decisionKey(question)));
+      if (!saveProblem({ ...state, [modelKey]: model, [answersKey]: answers })) throw new Error('Athena could not save the ' + label + '.');
+      modelStatus = updating ? modelTitles[view] + ' updated and saved.' : 'Draft ' + label + ' saved with this use case.';
     } catch (error) {
-      const reason = error.name === 'TimeoutError' ? 'Athena timed out building the model. Try again.' : error.message;
-      informationStatus = state.informationModel ? reason + ' The saved model is still shown.' : reason;
+      const reason = error.name === 'TimeoutError' ? 'Athena timed out. Try this task again.' : error.message;
+      modelStatus = state[modelKey] ? reason + ' The saved model is still shown.' : reason;
     } finally {
       requesting = false;
       render();
-      byId('information-title')?.focus();
+      byId(view + '-title')?.focus();
     }
   }
 
@@ -1318,7 +1388,7 @@
     const isUseCaseDiagram = activeArea === 'problem' && showUseCaseDiagram;
     const hasDetail = activeArea === 'problem' && !isUseCaseDiagram;
     const isMockups = hasDetail && relatedView === 'mockup';
-    const isInformation = hasDetail && relatedView === 'information';
+    const isRelatedModel = hasDetail && modelViews.includes(relatedView);
     const isProblem = hasDetail && relatedView === 'workflow';
     const isCapability = activeArea === 'capability';
     const workflowControls = byId('workflow-edit-controls');
@@ -1328,7 +1398,7 @@
     renderItems(activeArea === 'problem');
     workspace.hidden = !isProblem;
     intake.hidden = !isProblem || !!state.brief;
-    byId('workflow-tasks').hidden = !isProblem && !isCapability && !isMockups && !isInformation;
+    byId('workflow-tasks').hidden = !isProblem && !isCapability && !isMockups && !isRelatedModel;
     if (isProblem) renderTasks(state);
     if (isCapability) renderCapabilityTasks();
     capabilityWorkspace.hidden = !isCapability;
@@ -1348,7 +1418,7 @@
       pendingArea.replaceChildren();
       if (isUseCaseDiagram) renderUseCaseDiagram();
       else if (isMockups) renderMockups(state);
-      else if (isInformation) renderInformation(state);
+      else if (isRelatedModel) renderRelatedModel(state, relatedView);
       else if (isPending) {
         const label = areaButtons.find(button => button.dataset.area === activeArea)?.textContent;
         pendingArea.append(element('h2', label), element('p', 'This area is not available yet.'));
@@ -1481,6 +1551,21 @@
         typeof state.evaluation.inaction !== 'string' || typeof state.evaluation.value !== 'string')) {
       throw new Error('The saved impact and value statements are invalid.');
     }
+    for (const view of ['component', 'messaging']) {
+      const draft = state[view + 'Model'];
+      const decisions = state[view + 'Answers'];
+      if (draft !== undefined && (!Array.isArray(draft?.openQuestions) ||
+          (view === 'component' && (!Array.isArray(draft.entities) || !Array.isArray(draft.relationships) ||
+            !draft.entities.every(item => Array.isArray(item?.attributes)))) ||
+          (view === 'messaging' && (!Array.isArray(draft.participants) || !Array.isArray(draft.flows) ||
+            !draft.flows.length || !draft.flows.every(flow => Array.isArray(flow?.messages) && flow.messages.length))))) {
+        throw new Error('The saved ' + view + ' model is invalid.');
+      }
+      if (decisions !== undefined && (!Array.isArray(decisions) || !decisions.every(item =>
+        typeof item?.question === 'string' && typeof item.answer === 'string' && typeof item.applied === 'boolean'))) {
+        throw new Error('The saved ' + view + ' decisions are invalid.');
+      }
+    }
     if (state.informationAnswers !== undefined && (!Array.isArray(state.informationAnswers) ||
         !state.informationAnswers.every(item => typeof item?.question === 'string' &&
           typeof item.answer === 'string' && typeof item.applied === 'boolean'))) {
@@ -1523,7 +1608,7 @@
     if (!saveItems(namedItems, id)) { renderItems(true); return; }
     showUseCaseDiagram = false;
     relatedView = 'workflow';
-    informationStatus = '';
+    modelStatus = '';
     promptField.value = inputDrafts.get(draftKey()) ?? '';
     banner.textContent = '';
     triageOpen = !!problemState().triage && !currentExpansion(problemState());
@@ -1573,7 +1658,7 @@
       if (activeArea) inputDrafts.set(draftKey(), promptField.value);
       activeArea = button.dataset.area;
       relatedView = 'workflow';
-      informationStatus = '';
+      modelStatus = '';
       showUseCaseDiagram = activeArea === 'problem';
       useCaseCapabilityId = null;
       promptField.value = inputDrafts.get(draftKey()) ?? '';
