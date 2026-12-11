@@ -209,7 +209,7 @@
         item.append(element('span', expansionStatus, syncingWorkflowModels
           ? 'triage-progress workflow-task-progress' : 'workflow-task-progress'));
       }
-      if (label === 'Scenario Triage' && requesting && triageOpen && !state.triage) {
+      if (label === 'Scenario Triage' && requesting && triageOpen && (!state.triage || state.triage.workflowRevision !== state.revision)) {
         item.append(element('span', 'Athena is drafting scenarios…', 'triage-progress workflow-task-progress'));
       }
       if (index === 2 && questionCount) {
@@ -957,10 +957,10 @@
 
   function triagePendingMessage(state) {
     if (!state.triage) return 'Start Scenario Triage first.';
-    if (state.triage.workflowRevision !== state.revision) return 'Review the scenarios against the current workflow revision.';
+    if (state.triage.workflowRevision !== state.revision) return 'Refresh Scenario Triage for the confirmed workflow revision.';
     const pending = firstUnansweredScenario(state.triage);
     return pending ? 'Save the decision for ' + pending.id + ' · ' + pending.title + '.'
-      : 'Click Confirm scenario backlog to complete Scenario Triage.';
+      : 'Click Verify the expanded workflow and business rules to confirm Scenario Triage.';
   }
 
   function currentExpansion(state) {
@@ -989,24 +989,54 @@
     return workflow.openDecisions.filter(question => !answered.has(decisionKey(question)));
   }
 
+  function rebaseScenarioTriage(state) {
+    const triage = state.triage;
+    const currentSteps = state.diagram.steps.map(step => step.label);
+    const previousSteps = triage.workflowSteps ?? [];
+    const mapped = new Map();
+    for (const [index, label] of previousSteps.entries()) {
+      const matches = currentSteps.flatMap((item, next) => decisionKey(item) === decisionKey(label) ? [next + 1] : []);
+      if (matches.length === 1) mapped.set(index + 1, matches[0]);
+    }
+    if (!triage.scenarios.every(item => item.steps.every(step => mapped.has(step)))) return null;
+    return { ...triage, workflowRevision: state.revision, workflowSteps: currentSteps,
+      scenarios: triage.scenarios.map(item => ({ ...item, steps: item.steps.map(step => mapped.get(step)) })) };
+  }
+
   async function openExpansion(state, refresh = false) {
     if (requesting || problemState() !== state) return;
     if (!canStartTriage(state)) {
       banner.textContent = 'Confirm the Blue-Sky workflow and link a capability first.';
       return;
     }
-    if (state.triage?.workflowRevision !== state.revision) {
-      if (state.triage) openTriage(state);
+    if (!state.triage) {
       banner.textContent = triagePendingMessage(state);
+      return;
+    }
+    if (state.triage.workflowRevision !== state.revision) {
+      const triage = rebaseScenarioTriage(state);
+      if (triage) {
+        const next = { ...state, triage };
+        if (saveProblem(next)) await openExpansion(next, true);
+      } else {
+        await openTriage(state, true);
+      }
       return;
     }
 
     const existing = currentExpansion(state);
     if (existing && !refresh && !existing.decisionsPending) {
       const pendingRelatedModels = existing.pendingRelatedModels ?? (existing.handoffEdited ? existingWorkflowModels(state) : []);
-      if ((!existing.verified || existing.pendingRelatedModels === undefined) && triageComplete(state) &&
-          !existing.workflow.openDecisions.length &&
-          saveProblem({ ...state, expansion: { ...existing, verified: true, pendingRelatedModels } })) render();
+      const unanswered = firstUnansweredScenario(state.triage);
+      if (!unanswered && !existing.workflow.openDecisions.length &&
+          (!existing.verified || !state.triage.confirmed || existing.pendingRelatedModels === undefined)) {
+        const triage = { ...state.triage, confirmed: true };
+        const expansion = { ...existing, verified: true, pendingRelatedModels, source: JSON.stringify(triage) };
+        if (saveProblem({ ...state, triage, expansion })) render();
+      } else if (unanswered || existing.workflow.openDecisions.length) {
+        expansionStatus = unanswered ? triagePendingMessage(state) : 'Resolve the open workflow decisions below the diagram first.';
+        render();
+      }
       const latest = problemState();
       const reviewed = currentExpansion(latest);
       if (reviewed?.verified && reviewed.pendingRelatedModels?.length) {
@@ -1136,7 +1166,7 @@
     if (!expansion.verified || expansion.pendingRelatedModels?.length) {
       const confirm = taskAction('Confirm workflow', () => openExpansion(problemState()));
       confirm.className = 'primary workflow-confirm-expanded';
-      confirm.disabled ||= !triageComplete(state) || !!expansion.workflow.openDecisions.length;
+      confirm.disabled ||= !!firstUnansweredScenario(state.triage) || !!expansion.workflow.openDecisions.length;
       section.append(confirm);
     }
     if (syncingWorkflowModels) {
@@ -1339,9 +1369,9 @@
     panel?.focus();
   }
 
-  async function openTriage(state) {
+  async function openTriage(state, refresh = false) {
     if (requesting || problemState() !== state) return;
-    if (state.triage) {
+    if (state.triage && !refresh) {
       triageOpen = true;
       render();
       showTriagePanel();
@@ -1374,14 +1404,25 @@
             [row.pathType, row.condition, row.outcome, row.question].every(value => typeof value === 'string'))) {
         throw new Error('Athena returned an incomplete scenario backlog. Try Start Scenario Triage again.');
       }
+      const previous = refresh ? state.triage?.scenarios ?? [] : [];
+      const ids = new Set(previous.map(item => item.id));
+      let sequence = 0;
       const titles = new Set();
       const scenarios = [];
       for (const row of rows) {
-        const title = row.title.trim().toLowerCase();
+        const title = decisionKey(row.title);
         if (titles.has(title)) continue;
         titles.add(title);
-        scenarios.push({ ...row, id: 'SC-' + String(scenarios.length + 1).padStart(2, '0'),
-          disposition: 'retained', answer: '' });
+        const same = previous.find(item => ['title', 'condition', 'outcome', 'question']
+          .every(key => decisionKey(item[key] ?? '') === decisionKey(row[key])));
+        if (same) {
+          scenarios.push({ ...same, ...row });
+        } else {
+          let id;
+          do { id = 'SC-' + String(++sequence).padStart(2, '0'); } while (ids.has(id));
+          ids.add(id);
+          scenarios.push({ ...row, id, disposition: 'retained', answer: '' });
+        }
       }
       if (!saveTriage({ workflowRevision: state.revision, confirmed: false, scenarios,
         workflowSteps: state.diagram.steps.map(step => step.label) })) triageOpen = false;
@@ -1392,7 +1433,10 @@
       requesting = false;
       byId('diagnostic-send').disabled = false;
       render();
-      if (triageOpen) showTriagePanel();
+      if (triageOpen) {
+        showTriagePanel();
+        if (refresh) banner.textContent = 'Scenario Triage was refreshed. Review the scenarios, then verify the expanded workflow.';
+      }
     }
   }
 
@@ -1407,6 +1451,9 @@
       return panel;
     }
     const stale = triage.workflowRevision !== state.revision;
+    if (stale && !requesting && canStartTriage(state)) {
+      panel.append(taskAction('Refresh scenarios for this workflow', () => openExpansion(problemState())));
+    }
     panel.append(element('p', stale
       ? 'Review required. This backlog is based on workflow revision ' + triage.workflowRevision +
         '. The workflow is now at revision ' + state.revision + '. Prior decisions are retained.'
@@ -2354,7 +2401,10 @@
         confirm.disabled = requesting;
         confirm.addEventListener('click', () => {
           if (requesting || problemState() !== state) return;
-          if (saveProblem({ ...state, confirmedRevision: state.revision })) render();
+          const next = { ...state, confirmedRevision: state.revision };
+          if (!saveProblem(next)) return;
+          render();
+          if (next.triage && !next.diagram.openDecisions.length && assignedCapability(next)) openExpansion(next);
         });
         actions.append(confirm);
         workflowControls.append(actions);

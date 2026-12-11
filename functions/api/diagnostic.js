@@ -38,7 +38,7 @@ rejections, exceptions and boundaries where relevant. For a voucher workflow, co
 an already redeemed voucher and payment failure after discounting. Preserve exclusions and rules.
 Keep inferred paths provisional. Describe the expected outcome or what is unclear without inventing policy.
 For material ambiguity, scope, ownership or risk, provide one focused question for the PO; otherwise leave question empty.
-Use any saved evaluation to identify paths that threaten the stated value or cause the impact of inaction. Do not change the confirmed workflow or make scope decisions.`;
+Use any saved evaluation to identify paths that threaten the stated value or cause the impact of inaction. Do not change the confirmed workflow or make scope decisions.\nIf priorScenarios are supplied, use them as previous review evidence. Preserve the title, condition, outcome and question wording of each scenario that still applies and update its workflow step references. Add or revise candidates when required by the newly confirmed workflow.`;
 
 const capabilityAssignmentInstructions = `Suggest one business capability that owns the confirmed workflow.
 Use an action verb followed by a noun phrase. For example, Redeem Discount Vouchers.
