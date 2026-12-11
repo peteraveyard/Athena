@@ -90,7 +90,8 @@
 
   function resetProject() {
     inputDrafts.clear();
-    triageOpen = false;
+    const state = problemState();
+    triageOpen = !!state.triage && !currentExpansion(state);
     activeArea = problemItems().length ? 'problem' : capabilityStarted() ? 'capability' : null;
   }
 
@@ -170,7 +171,10 @@
           : 'Resolve open questions and confirm the Blue-Sky workflow first.')],
       ['Verify the expanded workflow and business rules', !!currentExpansion(state)?.verified,
         triageComplete(state) ? () => openExpansion(state)
-          : guide('Confirm Scenario Triage and save the approved scenario decisions first.')],
+          : () => {
+            if (state.triage) openTriage(state);
+            banner.textContent = triagePendingMessage(state);
+          }],
       ['Wireframe walkthrough (optional)', false, later],
       ['Review and approve acceptance tests', false, later],
       ['Review and confirm the Impact Assessment', false, later],
@@ -324,8 +328,20 @@
 
   function triageComplete(state) {
     return canStartTriage(state) && state.triage?.workflowRevision === state.revision &&
-      !!state.triage.confirmed && state.triage.scenarios.every(item =>
-        item.disposition === 'excluded' || !item.question || !!item.answer);
+      !!state.triage.confirmed && !firstUnansweredScenario(state.triage);
+  }
+
+  function firstUnansweredScenario(triage) {
+    return triage.scenarios.find(item =>
+      item.disposition === 'retained' && item.question && !item.answer?.trim());
+  }
+
+  function triagePendingMessage(state) {
+    if (!state.triage) return 'Start Scenario Triage first.';
+    if (state.triage.workflowRevision !== state.revision) return 'Review the scenarios against the current workflow revision.';
+    const pending = firstUnansweredScenario(state.triage);
+    return pending ? 'Save the decision for ' + pending.id + ' · ' + pending.title + '.'
+      : 'Click Confirm scenario backlog to complete Scenario Triage.';
   }
 
   function currentExpansion(state) {
@@ -403,6 +419,11 @@
     if (expansion.workflow.openDecisions.length) detail.append(notes('Open decisions', expansion.workflow.openDecisions));
     if (!expansion.verified) {
       const verify = taskAction('Verify workflow and business rules', () => {
+        if (problemState() !== state) {
+          render();
+          banner.textContent = 'The scenario decisions changed. Draft the expanded workflow again before verifying.';
+          return;
+        }
         if (saveProblem({ ...state, expansion: { ...expansion, verified: true } })) {
           render();
           showExpansion();
@@ -541,13 +562,24 @@
           card.append(element('p', scenario.question));
           if (scenario.answer || !stale) {
             const answer = field('Decision for ' + scenario.id, scenario.answer, true, 1200);
-            answer.input.readOnly = stale;
+            answer.input.readOnly = stale || requesting;
             card.append(answer.wrapper);
-            if (!stale) card.append(taskAction('Save decision', () => {
-              const value = answer.input.value.trim();
-              if (!value) { answer.input.focus(); return; }
-              update({ answer: value });
-            }));
+            if (!stale) {
+              const saveAnswer = () => {
+                if (requesting || problemState().triage !== triage) return;
+                const value = answer.input.value.trim();
+                const current = triage.scenarios.find(item => item.id === scenario.id);
+                if (value === (current.answer ?? '')) return;
+                const next = { ...triage, scenarios: triage.scenarios.map(item => item.id === scenario.id
+                  ? { ...item, answer: value } : item) };
+                if (saveProblem({ ...problemState(), triage: next })) {
+                  triage = next;
+                  renderTasks(problemState());
+                }
+              };
+              answer.input.addEventListener('change', saveAnswer);
+              card.append(taskAction('Save decision', saveAnswer));
+            }
           }
         }
       }
@@ -555,7 +587,13 @@
     }
     if (!stale && !triage.confirmed) {
       const button = taskAction('Confirm scenario backlog', () => {
-        if (!requesting && problemState().triage === triage) saveTriage({ ...triage, confirmed: true });
+        const current = problemState();
+        if (requesting || current.triage !== triage) return;
+        if (firstUnansweredScenario(triage)) {
+          banner.textContent = triagePendingMessage(current);
+          return;
+        }
+        if (saveTriage({ ...triage, confirmed: true })) banner.textContent = 'Scenario Triage complete.';
       });
       button.classList.add('primary', 'triage-confirm');
       panel.append(button);
