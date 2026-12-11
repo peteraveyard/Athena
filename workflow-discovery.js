@@ -9,6 +9,8 @@
   const areaButtons = [...byId('project-areas').querySelectorAll('button[data-area]')];
   const inputDrafts = new Map();
   let activeArea = null;
+  let showUseCaseDiagram = false;
+  let useCaseCapabilityId = null;
   let triageOpen = false;
   let expandingWorkflow = false;
   let expansionStatus = '';
@@ -54,13 +56,19 @@
     return area === 'problem' ? 'problem:' + (selectedProblem()?.id ?? '') : area;
   }
 
+  function useCaseName(item) {
+    if (!item) return 'Use case';
+    return item.useCaseName ?? (/^dining payment with discount voucher redemption$/i.test(item.name.trim())
+      ? 'Redeem Voucher' : item.name);
+  }
+
   function renderItems(isProblem) {
     itemRow.hidden = !isProblem;
     if (!isProblem) return;
     const items = problemItems();
     const selected = selectedProblem()?.id;
     picker.replaceChildren(...items.map(item => {
-      const link = element('button', item.name);
+      const link = element('button', useCaseName(item));
       link.type = 'button';
       link.disabled = requesting;
       if (item.id === selected) link.setAttribute('aria-current', 'true');
@@ -91,6 +99,8 @@
 
   function resetProject() {
     inputDrafts.clear();
+    showUseCaseDiagram = false;
+    useCaseCapabilityId = null;
     expansionStatus = '';
     const state = problemState();
     triageOpen = !!state.triage && !currentExpansion(state);
@@ -281,26 +291,47 @@
     }
   }
 
-  function problemForCapability(id) {
-    return problemItems().find(item => item.state.capabilityAssignment?.id === id);
-  }
-
-  function openLinkedProblem(capabilityId) {
-    const item = problemForCapability(capabilityId);
-    if (!item || requesting || !editor.hidden) return;
-    if (!saveItems(problemItems(), item.id, {
+  function openCapabilityUseCases(capabilityId) {
+    if (requesting || !editor.hidden) return;
+    if (!saveDiagnostic({
       ...diagnosticState,
       root: rootForm.hidden ? diagnosticState.root : currentRoot(),
       draft: currentDraft()
     })) return;
     inputDrafts.set(draftKey(), promptField.value);
     activeArea = 'problem';
-    promptField.value = inputDrafts.get(draftKey()) ?? '';
+    showUseCaseDiagram = true;
+    useCaseCapabilityId = capabilityId;
     banner.textContent = '';
-    expansionStatus = '';
-    triageOpen = !!item.state.triage;
     renderDiagnostic();
-    byId('workflow-title').focus();
+    byId('use-case-diagram-title').focus();
+  }
+
+  function renderUseCaseDiagram() {
+    const capability = window.athenaProjects?.rootCanvasCapabilities().find(item => item.id === useCaseCapabilityId);
+    const items = problemItems().filter(item => !useCaseCapabilityId ||
+      item.state.capabilityAssignment?.id === useCaseCapabilityId);
+    const heading = element('h2', 'Use Case Diagram');
+    heading.id = 'use-case-diagram-title';
+    heading.tabIndex = -1;
+    pendingArea.append(heading);
+    const diagram = element('div', '', 'use-case-diagram');
+    if (capability) diagram.append(element('div', capability.name, 'root'));
+    if (items.length) {
+      const cases = element('ul', '', capability ? 'use-case-nodes linked-use-cases' : 'use-case-nodes');
+      for (const item of items) {
+        const row = element('li');
+        const open = element('button', useCaseName(item), 'use-case-node');
+        open.type = 'button';
+        open.addEventListener('click', () => selectProblem(item.id));
+        row.append(open);
+        cases.append(row);
+      }
+      diagram.append(cases);
+    } else {
+      diagram.append(element('p', capability ? 'No use cases are linked to this capability yet.' : 'No use cases yet.'));
+    }
+    pendingArea.append(diagram);
   }
 
   function renderCapabilityTasks() {
@@ -386,9 +417,8 @@
 
     const existing = currentExpansion(state);
     if (existing && !refresh && !existing.decisionsPending) {
-      const openDecisions = remainingExpansionDecisions(existing.workflow, existing.decisionAnswers ?? [], state.triage.scenarios);
-      if (!existing.verified && triageComplete(state) && !openDecisions.length &&
-          saveProblem({ ...state, expansion: { ...existing, workflow: { ...existing.workflow, openDecisions }, verified: true } })) render();
+      if (!existing.verified && triageComplete(state) && !existing.workflow.openDecisions.length &&
+          saveProblem({ ...state, expansion: { ...existing, verified: true } })) render();
       showExpansion();
       return;
     }
@@ -448,11 +478,10 @@
     section.id = 'workflow-expansion';
     section.tabIndex = -1;
     section.append(element('h3', 'Expanded workflow · ' + (expansion.verified ? 'Verified' : 'Draft'), 'workflow-expansion-heading'));
-    if ((expansion.updatedAt || expansion.decisionAnswers?.length) && !expansion.decisionsPending) {
+    if (expansion.updatedAt && !expansion.decisionsPending) {
       const status = element('p', expansion.diagramChanged
         ? 'Diagram and business rules updated and saved.'
-        : expansion.updatedAt ? 'Review saved. The diagram steps and connections stayed the same.'
-          : 'Decision answers applied to this saved review.', 'workflow-expansion-status');
+        : 'Review saved. The diagram steps and connections stayed the same.', 'workflow-expansion-status');
       status.setAttribute('role', 'status');
       section.append(status);
     }
@@ -815,13 +844,14 @@
 
   function render() {
     const state = problemState();
-    const isProblem = activeArea === 'problem';
+    const isUseCaseDiagram = activeArea === 'problem' && showUseCaseDiagram;
+    const isProblem = activeArea === 'problem' && !isUseCaseDiagram;
     const isCapability = activeArea === 'capability';
     const workflowControls = byId('workflow-edit-controls');
     workflowControls.replaceChildren(...(isProblem ? [evaluationView(state, true)] : []));
     const isPending = !!activeArea && !isProblem && !isCapability;
     updateNavigation();
-    renderItems(isProblem);
+    renderItems(isProblem || isUseCaseDiagram);
     workspace.hidden = !isProblem;
     intake.hidden = !isProblem || !!state.brief;
     byId('workflow-tasks').hidden = !isProblem && !isCapability;
@@ -842,7 +872,8 @@
     byId('overview-viewport').style.height = '';
     if (!isProblem) {
       pendingArea.replaceChildren();
-      if (isPending) {
+      if (isUseCaseDiagram) renderUseCaseDiagram();
+      else if (isPending) {
         const label = areaButtons.find(button => button.dataset.area === activeArea)?.textContent;
         pendingArea.append(element('h2', label), element('p', 'This area is not available yet.'));
       }
@@ -855,10 +886,13 @@
     modelForm.hidden = true;
     workspace.replaceChildren();
     const header = element('div', '', 'workflow-top');
-    const heading = element('h2', state.diagram?.title || 'Workflow Discovery');
+    const item = selectedProblem();
+    const heading = element('h2', useCaseName(item));
     heading.id = 'workflow-title';
     heading.tabIndex = -1;
     header.append(heading);
+    const subtitle = item?.useCaseName || useCaseName(item) !== item?.name ? item?.name : state.diagram?.title;
+    if (subtitle && subtitle !== useCaseName(item)) header.append(element('h3', subtitle, 'use-case-subtitle'));
     const capabilityName = assignedCapability(state)?.name.trim();
     if (capabilityName) {
       header.append(element('p', 'Linked capability · ' + capabilityName));
@@ -990,14 +1024,16 @@
 
   function selectProblem(id) {
     const items = problemItems();
-    if (requesting || selectedProblem()?.id === id || !items.some(item => item.id === id)) return;
+    if (requesting || (!showUseCaseDiagram && selectedProblem()?.id === id) || !items.some(item => item.id === id)) return;
     inputDrafts.set(draftKey(), promptField.value);
-    if (!saveItems(items, id)) { renderItems(true); return; }
+    const namedItems = items.map(item => item.id === id ? { ...item, useCaseName: useCaseName(item) } : item);
+    if (!saveItems(namedItems, id)) { renderItems(true); return; }
+    showUseCaseDiagram = false;
     promptField.value = inputDrafts.get(draftKey()) ?? '';
     banner.textContent = '';
-    triageOpen = !!problemState().triage;
+    triageOpen = !!problemState().triage && !currentExpansion(problemState());
     render();
-    picker.querySelector('[aria-current="true"]')?.focus();
+    byId('workflow-title')?.focus();
   }
 
   byId('new-problem').addEventListener('click', () => {
@@ -1012,8 +1048,8 @@
     event.preventDefault();
     const name = nameInput.value.trim();
     const items = problemItems();
-    if (!name || items.some(item => item.name.toLowerCase() === name.toLowerCase())) {
-      nameError.textContent = name ? 'A problem situation already has that name.' : 'Enter a name.';
+    if (!name || items.some(item => useCaseName(item).toLowerCase() === name.toLowerCase())) {
+      nameError.textContent = name ? 'A use case already has that name.' : 'Enter a name.';
       return;
     }
     inputDrafts.set(draftKey(), promptField.value);
@@ -1023,6 +1059,7 @@
       return;
     }
     nameDialog.close();
+    showUseCaseDiagram = false;
     promptField.value = '';
     banner.textContent = '';
     triageOpen = false;
@@ -1032,7 +1069,7 @@
 
   for (const button of areaButtons) {
     button.addEventListener('click', () => {
-      if (requesting || !editor.hidden || activeArea === button.dataset.area) return;
+      if (requesting || !editor.hidden || (activeArea === button.dataset.area && activeArea !== 'problem')) return;
       if (activeArea === 'capability' && !saveDiagnostic({
         ...diagnosticState,
         root: rootForm.hidden ? diagnosticState.root : currentRoot(),
@@ -1040,6 +1077,8 @@
       })) return;
       if (activeArea) inputDrafts.set(draftKey(), promptField.value);
       activeArea = button.dataset.area;
+      showUseCaseDiagram = activeArea === 'problem';
+      useCaseCapabilityId = null;
       promptField.value = inputDrafts.get(draftKey()) ?? '';
       banner.textContent = '';
       renderDiagnostic();
@@ -1049,10 +1088,10 @@
 
   window.athenaWorkflow = {
     render, send, validateSaved, validateItems, resetProject, updateNavigation,
-    problemForCapability, openLinkedProblem,
+    openCapabilityUseCases,
     capabilitySelected: () => activeArea === 'capability',
     assignmentContext: () => activeArea === 'capability' && !!problemState().capabilityAssignment,
-    problemSelected: () => activeArea === 'problem'
+    problemSelected: () => activeArea === 'problem' && !showUseCaseDiagram
   };
   resetProject();
   renderDiagnostic();

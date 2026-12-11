@@ -147,12 +147,19 @@ body:has(.project-items:not([hidden])) .shell{min-height:calc(100vh - 162px)}
 .expansion-decisions textarea{max-width:52rem}
 .expansion-decisions [role=status]{margin-top:8px}
 .workflow-expansion-status{padding:0 24px 14px;color:#18553b;font-weight:600}
+.use-case-diagram{text-align:center;padding:24px 0}
+.use-case-diagram>p{margin-top:18px}
+.use-case-nodes{display:flex;justify-content:center;flex-wrap:wrap;gap:20px;margin:0;padding:0;list-style:none}
+.linked-use-cases::before{content:"";width:100%;height:24px;background:linear-gradient(#8da0bc,#8da0bc) center/1px 100% no-repeat}
+.linked-use-cases{row-gap:0}
+.use-case-node{border:1px solid #7155a8;border-radius:50%;background:#f1ebff;color:#251948;font-weight:650;min-width:148px;padding:18px 24px}
+.use-case-subtitle{margin:4px 0 10px;font-size:16px;font-weight:600}
 </style>
 </head>
 <body>
 <header><span class="mark" aria-hidden="true">◆</span><strong>Obsidian Athena</strong><nav aria-label="Main menu"><button id="save-project" type="button">Save</button><button id="open-settings" type="button" aria-haspopup="dialog">Project</button></nav><p id="save-project-status" role="status"></p></header>
-<nav id="project-areas" aria-label="Project areas"><button type="button" data-area="capability" aria-pressed="false">Capability</button><button type="button" data-area="problem" aria-pressed="false">Problem Situation</button><button type="button" data-area="use-case" aria-pressed="false">Use Case</button><button type="button" data-area="information" aria-pressed="false">Information</button><button type="button" data-area="component" aria-pressed="false">Component</button><button type="button" data-area="messaging" aria-pressed="false">Messaging</button></nav>
-<div id="problem-items" class="project-items" hidden><div id="problem-picker" role="group" aria-label="Problem situations"></div><button id="new-problem" type="button">+ New problem situation</button></div>
+<nav id="project-areas" aria-label="Project areas"><button type="button" data-area="capability" aria-pressed="false">Capability</button><button type="button" data-area="problem" aria-pressed="false">Use Case</button><button type="button" data-area="information" aria-pressed="false">Information</button><button type="button" data-area="component" aria-pressed="false">Component</button><button type="button" data-area="messaging" aria-pressed="false">Messaging</button></nav>
+<div id="problem-items" class="project-items" hidden><div id="problem-picker" role="group" aria-label="Use cases"></div><button id="new-problem" type="button">+ New use case</button></div>
 <div class="shell">
 <aside class="workspace-sidebar">
 <section id="diagnostic" aria-labelledby="diagnostic-heading">
@@ -396,7 +403,7 @@ render();
 </dialog>
 <dialog id="new-problem-dialog" aria-labelledby="new-problem-heading">
 <form id="new-problem-form">
-<h2 id="new-problem-heading">New problem situation</h2>
+<h2 id="new-problem-heading">New use case</h2>
 <label>Name<input id="new-problem-name" required maxlength="120"></label>
 <p id="new-problem-error" role="alert"></p>
 <div class="actions"><button type="button" id="cancel-new-problem">Cancel</button><button type="submit" class="primary">Create</button></div>
@@ -404,7 +411,7 @@ render();
 </dialog>
 <script src="diagnostic-ui.js?v=project-areas"></script>
 <script src="project-storage.js?v=linked-capability"></script>
-<script src="capability-canvas.js?v=linked-capability"></script>
-<script src="workflow-discovery.js?v=decision-update-status"></script>
+<script src="capability-canvas.js?v=use-case-drilldown"></script>
+<script src="workflow-discovery.js?v=use-case-drilldown"></script>
 </body>
 </html>

@@ -138,13 +138,12 @@
     });
     nameBox.append(sizer, input);
     oval.append(grip, nameBox);
-    const problem = window.athenaWorkflow?.problemForCapability(capability.id);
     let open;
-    if (problem) {
+    if (window.athenaWorkflow) {
       open = document.createElement('button');
       open.type = 'button';
       open.className = 'graph-open-problem';
-      open.title = 'Open ' + problem.name;
+      open.title = 'View use cases';
       const edit = document.createElement('button');
       edit.type = 'button';
       edit.className = 'graph-edit-name';
@@ -153,10 +152,10 @@
       const finishEditing = () => {
         input.hidden = true;
         open.hidden = false;
-        open.textContent = input.value || 'Open problem situation';
-        open.setAttribute('aria-label', open.textContent + ' · Open ' + problem.name);
+        open.textContent = input.value || 'View use cases';
+        open.setAttribute('aria-label', open.textContent + ' · View use cases');
       };
-      open.addEventListener('click', () => window.athenaWorkflow.openLinkedProblem(capability.id));
+      open.addEventListener('click', () => window.athenaWorkflow.openCapabilityUseCases(capability.id));
       edit.addEventListener('click', () => {
         open.hidden = true;
         input.hidden = false;
