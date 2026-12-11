@@ -120,7 +120,7 @@
     return node;
   }
 
-  function svgElement(tag, attributes) {
+  function svgElement(tag, attributes = {}) {
     const node = document.createElementNS(namespace, tag);
     for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
     return node;
@@ -486,8 +486,8 @@
     const expansion = currentExpansion(state);
     requesting = true;
     informationStatus = 'Athena is building the information model…';
-    render();
     try {
+      render();
       const response = await fetch('/api/diagnostic', {
         method: 'POST',
         signal: AbortSignal.timeout(55000),
