@@ -57,16 +57,102 @@ function field(label, value, multiline, limit) {
   return { wrapper, input };
 }
 
+function diagnosticPhase(state) {
+  if (!state.rootApproved) return 'root';
+  if (state.approved) return 'capabilities';
+  if (!state.baseline) return 'baseline';
+  if (!state.guardrails) return 'guardrails';
+  return 'capabilities';
+}
+
+function renderCheckpoint(phase) {
+  const container = byId('diagnostic-checkpoint');
+  container.replaceChildren();
+  if (phase === 'root' && diagnosticState.evidence) {
+    const details = document.createElement('details');
+    const heading = document.createElement('summary');
+    heading.textContent = 'CATWOE evidence';
+    details.append(heading);
+    for (const [key, answer] of Object.entries(diagnosticState.evidence)) {
+      const line = document.createElement('p');
+      line.textContent = rootFields[key] + ' · ' + answer.status + (answer.value ? ' · ' + answer.value : '');
+      details.append(line);
+    }
+    container.append(details);
+    return;
+  }
+  if (phase !== 'baseline' && phase !== 'guardrails') return;
+
+  const form = document.createElement('form');
+  const guidance = document.createElement('p');
+  const existing = window.athenaProjects?.rootCanvasCapabilities().filter(item => item.name.trim()) ?? [];
+  const fields = phase === 'baseline' ? {
+    scope: 'Baseline scope', owner: 'Baseline owner', currency: 'How current is the baseline?'
+  } : { value: 'Intended value', guardrails: 'Guardrails, exclusions, assumptions and dependencies' };
+  guidance.textContent = phase === 'baseline'
+    ? (existing.length ? 'Review the capabilities on the canvas: ' + existing.map(item => item.name).join(', ') + '. Confirm the scope, owner and currency before reusing them.'
+      : 'No capabilities are recorded on this project canvas. Confirm if there is no adequate baseline to reuse.')
+    : 'Record the intended value and guardrails. Leave unconfirmed targets open.';
+  form.append(guidance);
+  const inputs = Object.entries(fields).map(([key, label]) => {
+    const entry = field(label, '', true, 1200);
+    if (phase !== 'baseline' || existing.length) form.append(entry.wrapper);
+    return [key, entry.input];
+  });
+  const actions = document.createElement('div');
+  actions.className = 'diagnostic-actions';
+  const options = phase === 'guardrails' ? [['continue', 'Confirm value and guardrails']]
+    : [...(existing.length ? [['reuse', 'Confirm and reuse existing baseline']] : []),
+      ['none', 'No adequate baseline']];
+  for (const [value, label] of options) {
+    const button = document.createElement('button');
+    button.value = value;
+    button.textContent = label;
+    button.disabled = requesting;
+    actions.append(button);
+  }
+  form.append(actions);
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    if (requesting || diagnosticPhase(diagnosticState) !== phase) return;
+    const answers = Object.fromEntries(inputs.map(([key, input]) => [key, input.value.trim()]));
+    const reuse = phase === 'baseline' && event.submitter?.value === 'reuse';
+    if (reuse && (!existing.length || Object.values(answers).some(value => !value))) {
+      banner.textContent = 'Enter the baseline scope, owner and currency before confirming reuse.';
+      return;
+    }
+    const next = phase === 'baseline'
+      ? { ...diagnosticState, baseline: { decision: reuse ? 'reuse' : 'none', ...answers,
+          ...(reuse ? { capabilities: existing } : {}) } }
+      : { ...diagnosticState, guardrails: Object.fromEntries(
+          Object.entries(answers).map(([key, value]) => [key, value || 'Unknown'])) };
+    if (phase === 'guardrails' && next.baseline.decision === 'reuse') {
+      next.approved = next.baseline.capabilities;
+      next.draft = next.approved;
+    }
+    if (saveDiagnostic(next)) {
+      banner.textContent = '';
+      renderDiagnostic();
+      if (next.approved) showDiagnosticModel();
+    }
+  });
+  container.append(form);
+}
+
 function renderDiagnostic() {
   const { turns, root, rootApproved, draft, approved } = diagnosticState;
   diagnosticSummary.hidden = !turns.length && !root;
   diagnosticHistory.hidden = !turns.length;
+  const phase = diagnosticPhase(diagnosticState);
   diagnosticStage.textContent = approved ? 'Capability model approved'
+    : phase === 'baseline' ? 'Check the existing capability baseline'
+    : phase === 'guardrails' ? 'Confirm intended value and guardrails'
     : draft ? 'Draft capabilities ready for review'
-    : rootApproved ? 'Root Definition approved'
+    : rootApproved ? 'Elicit capabilities'
     : root ? 'Root Definition ready for review' : 'Defining the Root Definition';
   diagnosticReply.textContent = turns.findLast(turn => turn.speaker === 'Athena')?.message ?? '';
 
+  renderCheckpoint(phase);
   transcript.replaceChildren();
   for (const turn of diagnosticState.turns) {
     const line = document.createElement('p');
@@ -93,7 +179,7 @@ function renderDiagnostic() {
       const approve = document.createElement('button');
       approve.textContent = 'Approve Root Definition';
       approve.className = 'primary';
-      approve.disabled = requesting;
+      approve.disabled = requesting || Object.values(diagnosticState.evidence ?? {}).some(answer => answer.status === 'Disputed');
       const actions = document.createElement('div');
       actions.className = 'diagnostic-actions';
       const refine = document.createElement('button');
@@ -111,9 +197,9 @@ function renderDiagnostic() {
     }
   }
 
-  modelForm.hidden = !diagnosticState.draft || !!diagnosticState.approved;
+  modelForm.hidden = phase !== 'capabilities' || !diagnosticState.draft || !!diagnosticState.approved;
   modelForm.replaceChildren();
-  if (diagnosticState.draft && !diagnosticState.approved) {
+  if (!modelForm.hidden) {
     const title = document.createElement('h3');
     title.textContent = 'Draft capabilities';
     modelForm.append(title);
@@ -152,7 +238,8 @@ function currentDraft() {
 
 rootForm.addEventListener('submit', event => {
   event.preventDefault();
-  if (requesting || diagnosticState.rootApproved) return;
+  if (requesting || diagnosticState.rootApproved ||
+      Object.values(diagnosticState.evidence ?? {}).some(answer => answer.status === 'Disputed')) return;
   const root = currentRoot();
   if (!root.definition) {
     banner.textContent = 'Enter a Root Definition before approving it.';
@@ -161,7 +248,7 @@ rootForm.addEventListener('submit', event => {
   if (saveDiagnostic({ ...diagnosticState, root, rootApproved: true })) {
     refiningRoot = false;
     renderDiagnostic();
-    banner.textContent = 'Root Definition approved. Tell Athena what the business needs to be able to do, or ask for a draft model.';
+    banner.textContent = 'Root Definition approved. Check the existing capability baseline in the main area.';
     promptField.focus();
   }
 });
@@ -181,7 +268,7 @@ function showDiagnosticModel() {
 
 modelForm.addEventListener('submit', event => {
   event.preventDefault();
-  if (requesting || !diagnosticState.rootApproved || !diagnosticState.draft) return;
+  if (requesting || diagnosticPhase(diagnosticState) !== 'capabilities' || !diagnosticState.draft) return;
   const draft = currentDraft();
   if (!draft.length || draft.some(capability => !capability.name)) {
     banner.textContent = 'Give each capability a name before approving the model.';
@@ -209,6 +296,7 @@ promptForm.addEventListener('submit', async event => {
     draft: currentDraft()
   };
   if (!saveDiagnostic(draft)) return;
+  const phase = diagnosticPhase(draft);
   requesting = true;
   const pendingPrompt = promptField.value;
   promptField.value = '';
@@ -224,13 +312,17 @@ promptForm.addEventListener('submit', async event => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Athena-Access-Code': accessField.value },
       body: JSON.stringify({
-        phase: draft.rootApproved ? 'capabilities' : 'root',
+        phase,
         context: {
           opening: draft.turns[0]?.message,
-          turns: draft.turns.slice(-10),
+          turns: draft.turns,
+          evidence: draft.evidence,
+          openQuestion: draft.openQuestion,
+          baseline: draft.baseline,
+          guardrails: draft.guardrails,
           draftRoot: draft.rootApproved ? null : draft.root,
           approvedRoot: draft.rootApproved ? draft.root : null,
-          capabilities: draft.approved ?? draft.draft
+          capabilities: draft.approved ?? draft.draft ?? window.athenaProjects?.rootCanvasCapabilities()
         },
         message
       })
@@ -241,8 +333,12 @@ promptForm.addEventListener('submit', async event => {
       ...draft,
       turns: [...draft.turns, { speaker: 'You', message }, { speaker: 'Athena', message: result.reply }]
     };
-    if (!draft.rootApproved && result.root?.definition?.trim()) next.root = result.root;
-    if (draft.rootApproved && !draft.approved && result.model?.capabilities?.length) {
+    if (phase === 'root') {
+      if (result.evidence) next.evidence = result.evidence;
+      if (typeof result.openQuestion === 'string') next.openQuestion = result.openQuestion;
+      if (result.root?.definition?.trim()) next.root = result.root;
+    }
+    if (phase === 'capabilities' && !draft.approved && result.model?.capabilities?.length) {
       next.draft = result.model.capabilities.slice(0, 20).map(item => ({
         name: item.name.trim().slice(0, 90), description: item.description.trim().slice(0, 500)
       })).filter(item => item.name);

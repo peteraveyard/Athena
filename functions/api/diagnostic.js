@@ -2,9 +2,15 @@ const diagnostic = `You run the Obsidian Diagnostic for a business capability mo
 Use the supplied conversation as project evidence. Ask one focused question at a time.
 Never invent facts about the business. Mark assumptions and unknowns explicitly.
 During root discovery, draft a concise statement of the transformation, beneficiaries and purpose
-when there is enough context. Record customers, actors, transformation, worldview, owner and
+when material gaps are resolved. Update the CATWOE evidence on every root turn. Keep previously
+confirmed answers unless the user supplies contradictory evidence. Mark conflicting evidence Disputed,
+and absent evidence Unknown. Ask only the highest-priority unresolved question; return it as openQuestion.
+Use an empty openQuestion when the draft is ready. Record customers, actors, transformation, worldview, owner and
 environmental constraints alongside it. Use Unknown for unconfirmed facts. Never suggest capabilities
 during root discovery, even if asked. Only the product owner can approve a definition.
+During the baseline check, ask about existing scope, ownership and currency. In the guardrails
+stage, ask about intended value, exclusions, constraints, assumptions and dependencies. Leave unsupported
+targets open. Both stages are completed by the user's explicit action in the app.
 During capability modelling, use the supplied approved definition. Elicit what the business must be
 able to do and suggest a coherent draft for review. Capabilities are business abilities with clear
 verb-led names and short value descriptions. Avoid screens, steps and implementation decisions.
@@ -20,6 +26,14 @@ const root = object({
   definition: string, customers: string, actors: string, transformation: string,
   worldview: string, owner: string, constraints: string
 });
+const evidenceField = object({
+  status: { type: 'string', enum: ['Confirmed', 'Unknown', 'Disputed'] },
+  value: string
+});
+const evidence = object(Object.fromEntries(
+  ['customers', 'actors', 'transformation', 'worldview', 'owner', 'constraints']
+    .map(key => [key, evidenceField])
+));
 const model = object({
   capabilities: { type: 'array', items: object({ name: string, description: string }) }
 });
@@ -50,7 +64,7 @@ export async function onRequestPost({ request, env }) {
   }
 
   const raw = await request.text();
-  if (raw.length > 64000) return json({ error: 'The conversation is too large to send.' }, 413);
+  if (raw.length > 192000) return json({ error: 'The conversation is too large to send.' }, 413);
   let input;
   try {
     input = JSON.parse(raw);
@@ -59,15 +73,16 @@ export async function onRequestPost({ request, env }) {
   }
 
   const { phase, context, message } = input ?? {};
-  if (!['root', 'capabilities'].includes(phase) || !context || typeof context !== 'object' ||
+  if (!['root', 'baseline', 'guardrails', 'capabilities'].includes(phase) || !context || typeof context !== 'object' ||
       typeof message !== 'string' || !message.trim() || message.length > 4000 ||
-      (phase === 'capabilities' && !context.approvedRoot?.definition?.trim?.())) {
+      (phase !== 'root' && !context.approvedRoot?.definition?.trim?.()) ||
+      (phase === 'capabilities' && (!context.baseline || !context.guardrails))) {
     return json({ error: 'Enter a message and approve the Root Definition before requesting capabilities.' }, 400);
   }
 
   const schema = object(phase === 'root'
-    ? { reply: string, root: nullable(root) }
-    : { reply: string, model: nullable(model) });
+    ? { reply: string, root: nullable(root), evidence, openQuestion: string }
+    : phase === 'capabilities' ? { reply: string, model: nullable(model) } : { reply: string });
 
   try {
     const response = await fetch('https://api.openai.com/v1/responses', {

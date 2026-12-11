@@ -220,7 +220,11 @@ function saveProject(changes) {
 }
 
 window.athenaProjects = {
-  save: diagnostic => saveProject({ diagnostic }),
+  save(diagnostic) {
+    const reusedBaseline = diagnostic.approved && diagnostic.baseline?.decision === 'reuse' &&
+      !activeProject().diagnostic.approved;
+    saveProject(reusedBaseline ? { diagnostic, manualCapabilities: [] } : { diagnostic });
+  },
   useApprovedCanvas() { showingManualModel = false; },
   hasProjectCanvas() {
     const project = activeProject();
