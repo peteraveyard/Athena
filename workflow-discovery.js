@@ -373,17 +373,16 @@
     const heading = element('h2', 'Information Model');
     heading.id = 'information-title';
     heading.tabIndex = -1;
-    const message = element('p', informationStatus);
+    const message = element('p', informationStatus, requesting ? 'triage-progress' : '');
     message.setAttribute('role', 'status');
     pendingArea.append(heading, element('p', useCaseName(selectedProblem())), relatedModelLinks(), message);
     const row = element('li');
     row.dataset.status = model ? 'done' : 'next';
     const mark = element('span', model ? '✓' : '●', 'workflow-task-mark');
     mark.setAttribute('aria-hidden', 'true');
-    row.append(mark, taskAction('Build information model', () => {
-      if (model) byId('information-entities').scrollIntoView({ block: 'start' });
-      else buildInformationModel(state);
-    }), element('span', model ? '' : 'Next', 'workflow-task-next'));
+    row.append(mark, taskAction(model ? 'Rebuild information model' : 'Build information model',
+      () => buildInformationModel(state)), element('span', model ? '' : 'Next', 'workflow-task-next'));
+    if (requesting) row.append(element('span', 'Building information model…', 'triage-progress workflow-task-progress'));
     byId('workflow-task-list').replaceChildren(row);
     if (!model) return;
 
@@ -481,6 +480,7 @@
       informationStatus = !state.diagram ? 'Draft the use-case workflow before building its information model.'
         : 'Enter the AI access code under Project to build the information model.';
       render();
+      byId('information-title')?.focus();
       return;
     }
     const expansion = currentExpansion(state);
@@ -490,6 +490,7 @@
     try {
       const response = await fetch('/api/diagnostic', {
         method: 'POST',
+        signal: AbortSignal.timeout(55000),
         headers: { 'Content-Type': 'application/json', 'X-Athena-Access-Code': accessField.value },
         body: JSON.stringify({ phase: 'information-model', message: 'Draft the logical information model for this use case.',
           context: { useCase: useCaseName(selectedProblem()), brief: state.brief, evaluation: state.evaluation,
@@ -504,7 +505,8 @@
       if (!saveProblem({ ...state, informationModel })) throw new Error('Athena could not save the information model.');
       informationStatus = 'Draft information model saved with this use case.';
     } catch (error) {
-      informationStatus = error.message;
+      const reason = error.name === 'TimeoutError' ? 'Athena timed out building the model. Try again.' : error.message;
+      informationStatus = state.informationModel ? reason + ' The saved model is still shown.' : reason;
     } finally {
       requesting = false;
       render();
