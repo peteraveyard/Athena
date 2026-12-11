@@ -1084,10 +1084,15 @@
       const pendingRelatedModels = previousWorkflow && workflowModelSource(previousWorkflow) !== workflowModelSource(workflow)
         ? existingWorkflowModels(state) : state.expansion?.pendingRelatedModels;
       const expansion = { ...result, workflow, decisionAnswers, source: JSON.stringify(triage),
-        updatedAt: new Date().toISOString(), diagramChanged, pendingRelatedModels, verified: !pending && !openDecisions.length };
-      if (!saveProblem({ ...state, triage, expansion })) throw new Error('Athena could not save the updated diagram in this browser.');
+        updatedAt: new Date().toISOString(), diagramChanged, pendingRelatedModels,
+        verified: !result.workflowKept && !pending && !openDecisions.length };
+      const blueSkyLayout = state.workflowLayouts?.blueSky;
+      const workflowLayouts = result.workflowKept && blueSkyLayout?.key === workflowLayoutKey(workflow)
+        ? { ...state.workflowLayouts, expanded: blueSkyLayout } : state.workflowLayouts;
+      if (!saveProblem({ ...state, triage, expansion, workflowLayouts })) throw new Error('Athena could not save the updated diagram in this browser.');
       triageOpen = false;
       expansionStatus = pending ? triagePendingMessage({ ...state, triage })
+        : result.workflowKept ? 'Rules and criteria drafted. Review the retained diagram before confirming.'
         : expansion.verified ? '' : 'The diagram is updated. Review its open decisions before verification.';
     } catch (error) {
       expansionStatus = 'Diagram update failed. ' + error.message;
@@ -1156,7 +1161,10 @@
     section.id = 'workflow-expansion';
     section.tabIndex = -1;
     section.append(element('h3', 'Expanded workflow · ' + (expansion.verified ? 'Verified' : 'Draft'), 'workflow-expansion-heading'));
-    if (expansion.updatedAt && !expansion.decisionsPending) {
+    if (expansion.workflowKept && !expansion.verified) {
+      section.append(element('p', 'Athena kept the confirmed diagram and drafted the rules and criteria below. Check the scenario paths before confirming.',
+        'workflow-expansion-status'));
+    } else if (expansion.updatedAt && !expansion.decisionsPending) {
       const status = element('p', expansion.diagramChanged
         ? 'Diagram and business rules updated and saved.'
         : 'Review saved. The diagram steps and connections stayed the same.', 'workflow-expansion-status');

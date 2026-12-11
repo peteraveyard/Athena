@@ -223,7 +223,7 @@ export async function onRequestPost({ request, env }) {
     ? { reply: string, root: nullable(root), evidence, openQuestion: string }
     : phase === 'capabilities' ? { reply: string, model: nullable(model) } : { reply: string });
 
-  async function requestModel(repair) {
+  async function requestModel(repair, responseSchema = schema) {
     const response = await fetch('https://api.openai.com/v1/responses', {
       method: 'POST',
       headers: { Authorization: `Bearer ${env.OPENAI_API_KEY}`, 'Content-Type': 'application/json' },
@@ -231,7 +231,9 @@ export async function onRequestPost({ request, env }) {
       body: JSON.stringify({
         model: 'gpt-4.1-mini',
         store: false,
-        instructions: phase === 'component-model'
+        instructions: repair?.keepWorkflow
+          ? 'Keep the supplied confirmed activity diagram intact. Draft grounded business rules and one Given–When–Then criterion for each required scenario ID. Do not invent policy or repeat already answered decisions. Return unresolved questions about the retained scenarios in openDecisions.'
+          : phase === 'component-model'
           ? 'Draft a logical UML component model for this use case. Use entities for components with name, purpose in description, and business responsibilities as attributes. Use relationships for dependencies directed from the dependent component to the provider, labelling the service or information required. Set both multiplicity fields to empty. Use only evidenced responsibilities. Do not choose technology or invent integrations. Put unknown boundaries and responsibilities in openQuestions. Apply decisionAnswers to currentModel and preserve unaffected elements. Keep only still-open questions.'
           : phase === 'messaging-model'
           ? 'Draft scenario-level UML sequence diagrams for this use case. Use logical participant names grounded in the workflow or component model. Show each flow as ordered messages with exact participant names in from and to and distinct request, response or event kinds. Cover the main success path and evidenced alternatives, up to four flows and 18 messages per flow. Use short readable message labels. Do not invent protocols or integrations. Record unknown exchanges in openQuestions. Apply decisionAnswers to currentModel and preserve unaffected flows. Keep only still-open questions.'
@@ -247,7 +249,7 @@ export async function onRequestPost({ request, env }) {
           { type: 'input_image', image_url: styleReference, detail: 'auto' }
         ] }] : JSON.stringify(repair ? { context, message, repair } : { context, message }),
         max_output_tokens: phase === 'expanded-workflow' ? 9500 : ['triage', 'component-model', 'messaging-model'].includes(phase) ? 4800 : 2200,
-        text: { format: { type: 'json_schema', name: 'athena_diagnostic', strict: true, schema } }
+        text: { format: { type: 'json_schema', name: 'athena_diagnostic', strict: true, schema: responseSchema } }
       })
     });
 
@@ -301,23 +303,29 @@ export async function onRequestPost({ request, env }) {
     }
     if (phase === 'expanded-workflow') {
       const ids = new Set(context.scenarios.map(item => item.id));
-      function validateExpansion(candidate) {
-        const diagram = normalizeWorkflow(candidate.workflow, 24, 72);
-        if (!diagram || !Array.isArray(candidate.rules) || !Array.isArray(candidate.criteria) ||
-            !candidate.rules.every(item => ids.has(item.scenarioId) && item.statement?.trim() && item.source?.trim()) ||
-            !candidate.criteria.every(item => ids.has(item.scenarioId) && item.given?.trim() && item.when?.trim() && item.then?.trim()) ||
-            candidate.criteria.length !== ids.size || new Set(candidate.criteria.map(item => item.scenarioId)).size !== ids.size) return null;
-        return { workflow: diagram, rules: candidate.rules, criteria: candidate.criteria };
+      const validRules = rules => Array.isArray(rules) && rules.every(item =>
+        ids.has(item.scenarioId) && item.statement?.trim() && item.source?.trim());
+      const validCriteria = criteria => Array.isArray(criteria) && criteria.length === ids.size &&
+        new Set(criteria.map(item => item.scenarioId)).size === ids.size &&
+        criteria.every(item => ids.has(item.scenarioId) && item.given?.trim() && item.when?.trim() && item.then?.trim());
+      const diagram = normalizeWorkflow(result.workflow, 24, 72);
+      if (diagram && validRules(result.rules) && validCriteria(result.criteria)) {
+        return json({ workflow: diagram, rules: result.rules, criteria: result.criteria });
       }
-      let expansion = validateExpansion(result);
-      if (!expansion) {
-        result = await requestModel({
-          instruction: 'The draft did not validate. Use one connected, acyclic workflow with exactly one entry, 4–24 steps and at most 72 directed edges. Use exactly one criterion for each supplied scenario ID and no extra IDs. Include text in each rule and criterion field.'
-        });
-        if (result instanceof Response) return result;
-        expansion = validateExpansion(result);
+
+      const keyedCriteria = object(Object.fromEntries([...ids].map(id => [
+        id, object({ given: string, when: string, then: string })
+      ])));
+      const recoverySchema = object({ rules: { type: 'array', items: rule }, criteria: keyedCriteria,
+        openDecisions: { type: 'array', items: string } });
+      const recovery = await requestModel({ keepWorkflow: true }, recoverySchema);
+      if (recovery instanceof Response) return recovery;
+      const criteria = [...ids].map(scenarioId => ({ ...recovery.criteria?.[scenarioId], scenarioId }));
+      if (!validRules(recovery.rules) || !validCriteria(criteria) || !Array.isArray(recovery.openDecisions)) {
+        return json({ error: 'Athena kept the confirmed diagram, but could not draft rules and criteria for every approved scenario. Your saved decisions are available in Scenario Triage.' }, 502);
       }
-      return expansion ? json(expansion) : json({ error: 'Athena could not produce a valid expanded workflow after two attempts. Try the task again.' }, 502);
+      return json({ workflow: { ...context.diagram, openDecisions: recovery.openDecisions },
+        rules: recovery.rules, criteria, workflowKept: true });
     }
     if (phase === 'workflow') {
       const earlier = Array.isArray(context.diagram?.openDecisions) ? context.diagram.openDecisions : [];
