@@ -109,7 +109,6 @@
       const title = element('span', label);
       const status = element('span', index === next ? 'Next' : '', 'workflow-task-next');
       item.setAttribute('aria-label', label + ', ' + (done ? 'completed' : index === next ? 'next task' : 'pending'));
-      item.append(mark, title, status);
       let action;
       if (index === 2 && questionCount) {
         action = taskAction('Answer next question', () => {
@@ -126,7 +125,13 @@
         action = taskAction(state.triage ? 'Continue Scenario Triage' : 'Start Scenario Triage',
           () => openTriage(state));
       }
-      if (action) item.append(action);
+      if (action) {
+        action.title = action.textContent;
+        action.textContent = label;
+        action.className = 'workflow-task-label';
+        action.style.cssText = 'border:0;padding:0;background:transparent;color:inherit;font:inherit;text-align:left;min-width:0;white-space:normal;text-decoration:underline;text-underline-offset:2px';
+      }
+      item.append(mark, action ?? title, status);
       if (index === 2 && questionCount) {
         for (const question of state.diagram.openDecisions) {
           item.append(element('p', question, 'workflow-task-question'));
