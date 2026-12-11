@@ -97,7 +97,17 @@ function normalizeWorkflow(diagram, maxSteps = 12, maxEdges = 36) {
       !steps.every(step => step?.label?.trim()) || !Array.isArray(edges) || edges.length > maxEdges) return null;
 
   const offset = edges.some(edge => edge.from === 0 || edge.to === 0) ? 1 : 0;
-  const links = edges.map(edge => ({ ...edge, from: edge.from + offset, to: edge.to + offset }));
+  const pairs = new Map();
+  for (const edge of edges) {
+    const from = edge.from + offset, to = edge.to + offset;
+    const key = from + ':' + to;
+    const existing = pairs.get(key);
+    if (!existing) pairs.set(key, { ...edge, from, to });
+    else if (typeof edge.label === 'string' && edge.label && !String(existing.label ?? '').split(' / ').includes(edge.label)) {
+      existing.label = existing.label ? existing.label + ' / ' + edge.label : edge.label;
+    }
+  }
+  const links = [...pairs.values()];
   if (!links.every(({ from, to }) => Number.isInteger(from) && Number.isInteger(to) &&
        from >= 1 && from <= steps.length && to >= 1 && to <= steps.length && from !== to)) return null;
 

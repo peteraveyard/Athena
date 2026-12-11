@@ -1406,15 +1406,18 @@
     remove.disabled = true;
     if (editingWorkflow) tools.append(remove);
     const status = element('p', editingWorkflow
-      ? 'Click activity text to edit it. Drag a + to add a connection, drag an arrow handle to move it, or click the handle to select it for deletion.' : '');
+      ? 'Click activity text to edit it. Drag a + to add a connection, drag an arrow handle to move it, or click a line for its options.' : '');
     status.setAttribute('role', 'status');
     tools.append(status);
     view.append(tools);
     let selectedConnection;
     let selectedHandle;
     let drag;
+    const menu = element('div', '', 'workflow-line-menu');
+    menu.hidden = true;
 
     function selectConnection(connection, handle) {
+      menu.hidden = true;
       selectedHandle?.setAttribute('aria-pressed', 'false');
       selectedConnection = connection;
       selectedHandle = handle;
@@ -1437,6 +1440,8 @@
         updated = validateWorkflowConnections(record, edges, !!expansion);
       } catch {
         status.textContent = 'This is the only incoming connection for that activity. Add another incoming connection before deleting it.';
+        const message = menu.querySelector('[role="status"]');
+        if (message) message.textContent = status.textContent;
         return;
       }
       saveEdit(updated, 'Connection deleted.');
@@ -1457,7 +1462,7 @@
       const from = edge?.from ?? connection.from;
       if (edge?.to === to) { status.textContent = 'This connection already goes to that activity.'; return; }
       if (record.edges.some((item, index) => index !== connection.index &&
-          item.from === from && item.to === to && item.label === (edge?.label ?? ''))) {
+          item.from === from && item.to === to)) {
         status.textContent = 'This connection already exists.';
         return;
       }
@@ -1476,7 +1481,42 @@
     frame.setAttribute('aria-label', label);
     const links = svgElement('svg', { class: 'workflow-lines', 'aria-hidden': 'true' });
     const preview = svgElement('svg', { class: 'workflow-lines workflow-edit-preview', 'aria-hidden': 'true' });
-    frame.append(links, preview);
+    frame.append(links, preview, menu);
+    function openLineMenu(index, x, y, handle) {
+      selectConnection({ index }, handle);
+      const edge = record.edges[index];
+      const removeLine = taskAction('Delete connection', deleteSelectedConnection);
+      const comment = taskAction(edge.comment ? 'Edit comment' : 'Add comment', () => {
+        const editor = element('form');
+        const entry = field('Connection comment', edge.comment ?? '', true, 300);
+        const save = element('button', 'Save comment', 'primary');
+        save.type = 'submit';
+        const cancel = taskAction('Cancel', () => openLineMenu(index, x, y, handle));
+        editor.append(entry.wrapper, save, cancel);
+        editor.addEventListener('submit', event => {
+          event.preventDefault();
+          const value = entry.input.value.trim();
+          const edges = record.edges.map((item, edgeIndex) => edgeIndex === index ? { ...item, comment: value } : item);
+          saveEdit({ ...record, edges }, 'Connection comment saved.');
+        });
+        menu.replaceChildren(editor);
+        entry.input.focus();
+      });
+      const close = taskAction('Close', () => { menu.hidden = true; handle?.focus(); });
+      const message = element('p');
+      message.setAttribute('role', 'status');
+      menu.replaceChildren(removeLine, comment, close, message);
+      menu.style.left = Math.max(4, Math.min(x, frame.clientWidth - 224)) + 'px';
+      menu.style.top = Math.max(4, y + 6) + 'px';
+      menu.hidden = false;
+      removeLine.focus({ preventScroll: true });
+    }
+    menu.addEventListener('keydown', event => {
+      if (event.key === 'Escape') {
+        menu.hidden = true;
+        selectedHandle?.focus();
+      }
+    });
     function connectionHandle(text, label, connection, className) {
       const handle = element('button', text, 'workflow-connection-handle ' + className);
       handle.type = 'button';
@@ -1519,7 +1559,8 @@
       });
       handle.addEventListener('click', event => {
         if (event.detail !== 0 || requesting) return;
-        selectConnection(connection, handle);
+        if (connection.index === undefined) selectConnection(connection, handle);
+        else openLineMenu(connection.index, handle.offsetLeft, handle.offsetTop, handle);
       });
       handle.addEventListener('keydown', event => {
         if (event.key !== 'Delete' || connection.index === undefined || requesting) return;
@@ -1607,7 +1648,9 @@
       for (const [index, edge] of diagram.edges.entries()) {
         const start = nodes[edge.from - 1].getBoundingClientRect();
         const end = nodes[edge.to - 1].getBoundingClientRect();
-        const x1 = start.left + start.width / 2 - bounds.left;
+        const outgoing = record.edges.filter(item => item.from + 1 === edge.from);
+        const outgoingIndex = outgoing.indexOf(record.edges[index - 1]);
+        const x1 = start.left + start.width * (outgoingIndex < 0 ? 0.5 : (outgoingIndex + 1) / (outgoing.length + 1)) - bounds.left;
         const y1 = start.bottom - bounds.top;
         const incoming = record.edges.filter(item => item.to + 1 === edge.to);
         const edgeIndex = index - 1;
@@ -1620,12 +1663,26 @@
           handle.style.left = x2 + 'px';
           handle.style.top = y2 - 12 + 'px';
         }
-        links.append(svgElement('path', { d: 'M ' + x1 + ' ' + y1 + ' V ' + mid + ' H ' + x2 + ' V ' + y2 +
+        const line = 'M ' + x1 + ' ' + y1 + ' V ' + mid + ' H ' + x2 + ' V ' + y2;
+        links.append(svgElement('path', { d: line +
           ' M ' + (x2 - 4) + ' ' + (y2 - 5) + ' L ' + x2 + ' ' + y2 + ' L ' + (x2 + 4) + ' ' + (y2 - 5) }));
+        if (handle && !requesting) {
+          const hit = svgElement('path', { d: line, class: 'workflow-line-hit' });
+          hit.addEventListener('click', event => {
+            event.stopPropagation();
+            openLineMenu(edgeIndex, event.clientX - bounds.left, event.clientY - bounds.top, handle);
+          });
+          links.append(hit);
+        }
         if (edge.label) {
           const label = svgElement('text', { x: (x1 + x2) / 2 + 6, y: mid - 5, 'text-anchor': 'middle' });
           label.textContent = edge.label;
           links.append(label);
+        }
+        if (edge.comment) {
+          const comment = svgElement('text', { x: (x1 + x2) / 2 + 6, y: mid + 13, 'text-anchor': 'middle' });
+          comment.textContent = edge.comment;
+          links.append(comment);
         }
       }
       renderOverview();
@@ -1796,6 +1853,9 @@
   }
 
   function changeConnection(diagram, edgeIndex, target, expanded) {
+    if (diagram.edges.some((edge, index) => index !== edgeIndex && edge.from === diagram.edges[edgeIndex].from && edge.to === target)) {
+      throw new Error('This connection already exists.');
+    }
     const edges = diagram.edges.map((edge, index) => index === edgeIndex ? { ...edge, to: target } : edge);
     return validateWorkflowConnections(diagram, edges, expanded);
   }
@@ -1841,10 +1901,10 @@
     const [from] = sources, [to] = targets;
     const fromName = diagram.steps[from - 1].label, toName = diagram.steps[to - 1].label;
     const outgoing = diagram.edges.filter(edge => edge.from === from);
+    if (outgoing.some(edge => edge.to === to)) return { reply: 'The diagram already connects “' + fromName + '” to “' + toName + '”.' };
     if (outgoing.length !== 1) {
       return { reply: '“' + fromName + '” does not have one outgoing connection to replace.' };
     }
-    if (outgoing[0].to === to) return { reply: 'The diagram already connects “' + fromName + '” to “' + toName + '”.' };
     try {
       const updated = changeConnection(diagram, diagram.edges.indexOf(outgoing[0]), to, expanded);
       return { diagram: updated, reply: 'Updated the diagram: “' + fromName + '” now goes directly to “' + toName + '”.' };
