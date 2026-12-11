@@ -58,7 +58,15 @@
 .workflow-diagram{position:relative;display:grid;gap:52px;padding:26px 16px;background:#fafbfe;min-height:0}
 .workflow-rank{display:flex;justify-content:center;gap:18px;z-index:1}
 .workflow-step{flex:1 1 0;min-width:0;max-width:220px;padding:10px 12px;background:#fff;border:1px solid #8799b8;border-radius:8px;text-align:center;overflow-wrap:anywhere}
-#workflow-sidebar-status{margin:0 0 12px;padding:7px 9px;background:#293752;border:1px solid #53617c;border-radius:6px;font-weight:600}
+#workflow-tasks{margin-top:18px;padding-top:12px;border-top:1px solid #53617c}
+#workflow-tasks h3{margin:0 0 8px;font-size:14px}
+#workflow-task-list{list-style:none;margin:0;padding:0;display:grid;gap:3px}
+#workflow-task-list li{display:grid;grid-template-columns:16px 1fr auto;align-items:baseline;gap:5px;font-size:12px;padding:3px 4px;border-radius:4px}
+#workflow-task-list li[data-status="next"]{background:#293752;color:#fff}
+.workflow-task-mark{color:#f2a3a3;font-weight:700}
+#workflow-task-list li[data-status="done"] .workflow-task-mark{color:#83dbac}
+.workflow-task-next{color:#d5ddf0;font-size:11px}
+.workflow-task-question{grid-column:2/-1;font-size:12px!important;margin:1px 0 4px}
 .workflow-boundary{box-sizing:border-box;display:grid;place-items:center;flex:0 0 20px;width:20px;height:20px;border:2px solid #526689;border-radius:50%;background:#fafbfe;color:#34486e;font:700 15px/1 system-ui,sans-serif}
 .workflow-step small{display:block;color:#54617a}
 .workflow-decision{background:#fff5da;border-color:#a17b25}
@@ -113,12 +121,15 @@ header #save-project-status{min-width:0;overflow-wrap:anywhere;color:#d5ddf0;fon
 <section id="diagnostic" aria-labelledby="diagnostic-heading">
 <h2 id="diagnostic-heading">Ask Athena</h2>
 <p id="workflow-intake" hidden></p>
-<p id="workflow-sidebar-status" role="status" hidden></p>
 <form id="diagnostic-prompt">
 <label>Your message<textarea id="diagnostic-message" rows="3" maxlength="4000" required placeholder="Describe the business you want to model."></textarea></label>
 <button class="primary" id="diagnostic-send">Send to Athena</button>
 </form>
 <p id="diagnostic-status" role="status"></p>
+<section id="workflow-tasks" aria-labelledby="workflow-tasks-title" hidden>
+<h3 id="workflow-tasks-title">BA tasks</h3>
+<ol id="workflow-task-list" aria-live="polite"></ol>
+</section>
 </section>
 <section class="overview" aria-labelledby="overview-heading">
 <h2 id="overview-heading">Modelling overview</h2>
@@ -348,6 +359,6 @@ render();
 <script src="diagnostic-ui.js?v=project-areas"></script>
 <script src="project-storage.js?v=project-areas"></script>
 <script src="capability-canvas.js"></script>
-<script src="workflow-discovery.js?v=activity-boundaries"></script>
+<script src="workflow-discovery.js?v=sidebar-tasks"></script>
 </body>
 </html>

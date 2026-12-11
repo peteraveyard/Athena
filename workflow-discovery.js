@@ -82,13 +82,39 @@
     return { steps: nodes, edges: links };
   }
 
-  function workflowStatus(state) {
-    if (!state.diagram) return state.brief ? 'Waiting for a draft workflow' : 'Describe the workflow to begin';
-    const open = state.diagram.openDecisions.length;
-    if (open) return open === 1 ? 'Athena has 1 question for you' : 'Athena has ' + open + ' questions for you';
-    return state.confirmedRevision === state.revision
-      ? 'Workflow confirmed · Next: Scenario Triage'
-      : 'Ready for your review · Next: Scenario Triage after confirmation';
+  function renderTasks(state) {
+    const questionCount = state.diagram?.openDecisions.length ?? 0;
+    const confirmed = !!state.diagram && state.confirmedRevision === state.revision;
+    const tasks = [
+      ['Describe the problem situation', !!state.brief],
+      ['Draft the Blue-Sky workflow', !!state.diagram],
+      ['Resolve open workflow questions', !!state.diagram && !questionCount],
+      ['Confirm the Blue-Sky workflow', confirmed],
+      ['Scenario Triage', false],
+      ['Verify the expanded workflow and business rules', false],
+      ['Wireframe walkthrough (optional)', false],
+      ['Review and approve acceptance tests', false],
+      ['Review and confirm the Impact Assessment', false],
+      ['Prepare the handover', false]
+    ];
+    const next = tasks.findIndex(([, done]) => !done);
+    const list = byId('workflow-task-list');
+    list.replaceChildren(...tasks.map(([label, done], index) => {
+      const item = element('li');
+      item.dataset.status = done ? 'done' : index === next ? 'next' : 'pending';
+      const mark = element('span', done ? '✓' : '●', 'workflow-task-mark');
+      mark.setAttribute('aria-hidden', 'true');
+      const title = element('span', label);
+      const status = element('span', index === next ? 'Next' : '', 'workflow-task-next');
+      item.setAttribute('aria-label', label + ', ' + (done ? 'completed' : index === next ? 'next task' : 'pending'));
+      item.append(mark, title, status);
+      if (index === 2 && questionCount) {
+        for (const question of state.diagram.openDecisions) {
+          item.append(element('p', question, 'workflow-task-question'));
+        }
+      }
+      return item;
+    }));
   }
 
   function diagramView(record) {
@@ -164,9 +190,8 @@
     updateNavigation();
     workspace.hidden = !isProblem;
     intake.hidden = !isProblem || !!state.brief;
-    const sidebar = byId('workflow-sidebar-status');
-    sidebar.hidden = !isProblem;
-    sidebar.textContent = isProblem ? workflowStatus(state) : '';
+    byId('workflow-tasks').hidden = !isProblem;
+    if (isProblem) renderTasks(state);
     capabilityWorkspace.hidden = !isCapability;
     promptForm.hidden = !isProblem && !isCapability;
     pendingArea.hidden = !isPending;
