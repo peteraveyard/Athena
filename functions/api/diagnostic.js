@@ -166,8 +166,8 @@ export async function onRequestPost({ request, env }) {
 
   if (phase === 'expanded-workflow' && (!Array.isArray(context.scenarios) ||
       !context.scenarios.length || context.scenarios.length > 40 ||
-      !context.scenarios.every(item => item?.id && item.title && (!item.question || item.answer)))) {
-    return json({ error: 'Confirm the scenario backlog and save each approved scenario decision first.' }, 400);
+      !context.scenarios.every(item => item?.id && item.title))) {
+    return json({ error: 'Approve at least one scenario first.' }, 400);
   }
 
   const rule = object({ scenarioId: string, statement: string, source: string });
@@ -192,7 +192,7 @@ export async function onRequestPost({ request, env }) {
         model: 'gpt-4.1-mini',
         store: false,
         instructions: phase === 'expanded-workflow'
-          ? 'Expand the confirmed Blue-Sky activity diagram using only the approved scenarios and saved decisions. Preserve scope, actors and successful outcome. Represent meaningful branches and outcomes with a connected acyclic graph of 4–24 steps and up to 72 edges, using 1-based step numbers. Represent retry as an outcome if a loop would be needed. Record any uncertainty in openDecisions. Draft explicit business rules grounded in the evidence, naming the source and referencing the supplied scenario ID. Draft one testable Given–When–Then criterion per approved scenario. Do not invent policy or include declined scenarios.'
+          ? 'Expand the confirmed Blue-Sky activity diagram using only the approved scenarios and saved decisions. Preserve scope, actors and successful outcome. Represent meaningful branches and outcomes with a connected acyclic graph of 4–24 steps and up to 72 edges, using 1-based step numbers. Represent retry as an outcome if a loop would be needed. Record any uncertainty in openDecisions. When an approved scenario has a question without an answer, leave its resolution open and keep the corresponding criterion provisional. Never invent an answer. Draft explicit business rules grounded in the evidence, naming the source and referencing the supplied scenario ID. Draft one testable Given–When–Then criterion per approved scenario. Do not invent policy or include declined scenarios.'
           : phase === 'capability-assignment' ? capabilityAssignmentInstructions : phase === 'triage' ? triageInstructions : phase === 'workflow' ? workflowInstructions : diagnostic + '\nCurrent phase: ' + phase,
         input: JSON.stringify(repair ? { context, message, repair } : { context, message }),
         max_output_tokens: phase === 'expanded-workflow' ? 9500 : phase === 'triage' ? 4800 : 2200,

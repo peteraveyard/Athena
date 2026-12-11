@@ -341,7 +341,8 @@
   }
 
   function currentExpansion(state) {
-    if (!triageComplete(state) || state.expansion?.source !== JSON.stringify(state.triage)) return null;
+    if (!state.triage || !canStartTriage(state) || state.triage.workflowRevision !== state.revision ||
+        state.expansion?.source !== JSON.stringify(state.triage)) return null;
     return state.expansion;
   }
 
@@ -357,7 +358,7 @@
       banner.textContent = 'Confirm the Blue-Sky workflow and link a capability first.';
       return;
     }
-    if (state.triage?.workflowRevision !== state.revision || firstUnansweredScenario(state.triage)) {
+    if (state.triage?.workflowRevision !== state.revision) {
       if (state.triage) openTriage(state);
       banner.textContent = triagePendingMessage(state);
       return;
@@ -365,7 +366,7 @@
 
     const existing = currentExpansion(state);
     if (existing) {
-      if (!existing.verified && !existing.workflow.openDecisions.length &&
+      if (!existing.verified && triageComplete(state) && !existing.workflow.openDecisions.length &&
           saveProblem({ ...state, expansion: { ...existing, verified: true } })) render();
       showExpansion();
       return;
@@ -393,11 +394,14 @@
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || 'Athena could not expand the workflow.');
-      const triage = { ...state.triage, confirmed: true };
-      const expansion = { ...result, source: JSON.stringify(triage), verified: !result.workflow.openDecisions.length };
+      const pending = firstUnansweredScenario(state.triage);
+      const triage = { ...state.triage, confirmed: !pending };
+      const expansion = { ...result, source: JSON.stringify(triage),
+        verified: !pending && !result.workflow.openDecisions.length };
       if (saveProblem({ ...state, triage, expansion })) {
         triageOpen = false;
-        if (!expansion.verified) banner.textContent = 'The diagram is updated. Review its open decisions before verification.';
+        if (pending) banner.textContent = triagePendingMessage({ ...state, triage });
+        else if (!expansion.verified) banner.textContent = 'The diagram is updated. Review its open decisions before verification.';
       }
     } catch (error) {
       banner.textContent = error.message;
@@ -432,6 +436,12 @@
       group.append(list);
       detail.append(group);
     }
+    const unanswered = state.triage.scenarios.filter(item =>
+      item.disposition === 'retained' && item.question && !item.answer?.trim());
+    if (unanswered.length) {
+      detail.append(notes('Scenario decisions still needed', unanswered.map(item => item.id + ' · ' + item.question)));
+      detail.append(taskAction('Open scenario decisions', () => openTriage(state)));
+    }
     if (expansion.workflow.openDecisions.length) detail.append(notes('Open decisions', expansion.workflow.openDecisions));
     if (!expansion.verified) {
       const verify = taskAction('Verify workflow and business rules', () => {
@@ -441,7 +451,7 @@
         }
       });
       verify.className = 'primary';
-      verify.disabled ||= !!expansion.workflow.openDecisions.length;
+      verify.disabled ||= !!unanswered.length || !!expansion.workflow.openDecisions.length;
       detail.append(verify);
     }
     section.append(detail);
@@ -596,16 +606,11 @@
       }
       panel.append(card);
     }
+    if (expandingWorkflow) {
+      panel.append(element('span', 'Athena is updating the diagram and drafting business rules…', 'triage-progress'));
+    }
     if (!stale && !triage.confirmed) {
-      const button = taskAction('Confirm scenario backlog', () => {
-        const current = problemState();
-        if (requesting || current.triage !== triage) return;
-        if (firstUnansweredScenario(triage)) {
-          banner.textContent = triagePendingMessage(current);
-          return;
-        }
-        if (saveTriage({ ...triage, confirmed: true })) banner.textContent = 'Scenario Triage complete.';
-      });
+      const button = taskAction('Confirm scenario backlog', () => openExpansion(problemState()));
       button.classList.add('primary', 'triage-confirm');
       panel.append(button);
     }
