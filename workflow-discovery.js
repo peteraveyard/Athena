@@ -1515,12 +1515,34 @@
       !((all[index - 1][0] === x && all[index + 1][0] === x) || (all[index - 1][1] === y && all[index + 1][1] === y)));
   }
 
-  function manualWorkflowRoutes(routes, boxes, width, height, bends) {
+  function workflowEndpoint(box, side, fraction) {
+    if (side === 'left' || side === 'right') {
+      const sign = side === 'left' ? -1 : 1;
+      const point = [box.left + (sign === 1 ? box.width : 0), box.top + (box.bottom - box.top) * fraction];
+      return { point, direction: [sign, 0] };
+    }
+    const sign = side === 'top' ? -1 : 1;
+    return { point: [box.left + box.width * fraction, sign === 1 ? box.bottom : box.top], direction: [0, sign] };
+  }
+
+  function moveFromEndpoint(point, direction, distance) {
+    return [point[0] + direction[0] * distance, point[1] + direction[1] * distance];
+  }
+
+  function manualWorkflowRoutes(routes, diagram, boxes, width, height, bends) {
     const obstacles = boxes.map(box => ({ left: box.left - 8, right: box.left + box.width + 8,
       top: box.top - 8, bottom: box.bottom + 8 }));
     return routes.map((route, index) => {
-      const first = route.points[0], last = route.points.at(-1);
-      const start = [first[0], first[1] + 9], end = [last[0], last[1] - 9];
+      const edge = diagram.edges[index];
+      function endpoint(key, side, original, direction) {
+        if (side !== 'left' && side !== 'right') return { point: original, direction };
+        const peers = diagram.edges.filter(item => item[key] === edge[key] && item[key + 'Side'] === side);
+        return workflowEndpoint(boxes[edge[key] - 1], side, (peers.indexOf(edge) + 1) / (peers.length + 1));
+      }
+      const first = endpoint('from', edge.fromSide, route.points[0], [0, 1]);
+      const last = endpoint('to', edge.toSide, route.points.at(-1), [0, -1]);
+      const start = moveFromEndpoint(first.point, first.direction, 9);
+      const end = moveFromEndpoint(last.point, last.direction, 9);
       const bend = bends[index - 1];
       let middle;
       if (bend) {
@@ -1530,9 +1552,9 @@
       }
       middle ??= routeAroundActivities(start, end, obstacles, width, height);
       if (!middle) return route;
-      const points = [first, ...middle, last];
+      const points = [first.point, ...middle, last.point];
       const [labelX, labelY] = bend ?? middle[Math.floor(middle.length / 2)];
-      return { ...route, points, labelX, labelY };
+      return { ...route, points, labelX, labelY, fromDirection: first.direction, toDirection: last.direction };
     });
   }
 
@@ -1619,11 +1641,18 @@
       render();
       banner.textContent = message;
     }
-    function connect(connection, to) {
-      if (!to) { status.textContent = 'Drop the connection onto an activity.'; return; }
+    function connect(connection, activity, side) {
+      if (!activity) { status.textContent = 'Drop the connection onto an activity.'; return; }
       const edge = record.edges[connection.index];
-      const from = edge?.from ?? connection.from;
-      if (edge?.to === to) { status.textContent = 'This connection already goes to that activity.'; return; }
+      const movingSource = connection.end === 'source';
+      const from = movingSource ? activity : edge?.from ?? connection.from;
+      const to = movingSource ? edge.to : activity;
+      const fromSide = movingSource ? side : edge?.fromSide ?? connection.fromSide;
+      const toSide = movingSource ? edge.toSide : side;
+      if (edge?.from === from && edge.to === to && edge.fromSide === fromSide && edge.toSide === toSide) {
+        status.textContent = 'This connection is already attached there.';
+        return;
+      }
       if (record.edges.some((item, index) => index !== connection.index &&
           item.from === from && item.to === to)) {
         status.textContent = 'This connection already exists.';
@@ -1631,13 +1660,23 @@
       }
       let updated;
       try {
-        updated = edge ? changeConnection(record, connection.index, to, !!expansion)
-          : validateWorkflowConnections(record, [...record.edges, { from, to, label: '' }], !!expansion);
+        const replacement = { ...edge, from, to, fromSide, toSide, label: edge?.label ?? '' };
+        const edges = edge ? record.edges.map((item, index) => index === connection.index ? replacement : item)
+          : [...record.edges, replacement];
+        updated = validateWorkflowConnections(record, edges, !!expansion);
       } catch {
         status.textContent = 'That connection would create a loop, disconnect a step, or exceed the diagram limit.';
         return;
       }
-      saveEdit(updated, 'Connection saved to “' + record.steps[to - 1].label + '”.');
+      if (edge?.from === from && edge.to === to) {
+        if (saveProblem(expansion ? { ...state, expansion: { ...expansion, workflow: updated } }
+          : { ...state, diagram: updated })) {
+          render();
+          banner.textContent = 'Connection point moved.';
+        }
+      } else {
+        saveEdit(updated, 'Connection saved to “' + record.steps[to - 1].label + '”.');
+      }
     }
     const diagram = withBoundaryNodes(record);
     const frame = element('div', '', 'canvas workflow-diagram');
@@ -1714,7 +1753,10 @@
           return;
         }
         const target = document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-workflow-step]');
-        connect(active.connection, Number(target?.dataset.workflowStep));
+        const box = target?.getBoundingClientRect();
+        const side = !box ? undefined : event.clientX <= box.left + 22 ? 'left'
+          : event.clientX >= box.right - 22 ? 'right' : undefined;
+        connect(active.connection, Number(target?.dataset.workflowStep), side);
       });
       handle.addEventListener('lostpointercapture', () => {
         drag = null;
@@ -1890,6 +1932,10 @@
           }
         });
         node.append(grip, text, connectionHandle('+', 'Add connection from ' + step.label, { from: index }, 'workflow-add-handle'));
+        for (const side of ['left', 'right']) {
+          node.append(connectionHandle('+', 'Add connection from the ' + side + ' of ' + step.label,
+            { from: index, fromSide: side }, 'workflow-side-handle workflow-side-' + side));
+        }
       } else {
         node.append(element('strong', step.label));
       }
@@ -1900,6 +1946,12 @@
     const endHandles = editingWorkflow ? record.edges.map((edge, index) => {
       const handle = connectionHandle('●', 'Move connection from ' + record.steps[edge.from - 1].label + ' to ' +
         record.steps[edge.to - 1].label, { index }, 'workflow-move-handle');
+      frame.append(handle);
+      return handle;
+    }) : [];
+    const sourceHandles = editingWorkflow ? record.edges.map((edge, index) => {
+      const handle = connectionHandle('○', 'Move source of connection from ' + record.steps[edge.from - 1].label + ' to ' +
+        record.steps[edge.to - 1].label, { index, end: 'source' }, 'workflow-move-handle workflow-source-handle');
       frame.append(handle);
       return handle;
     }) : [];
@@ -1940,12 +1992,17 @@
         return { left: box.left - bounds.left, top: box.top - bounds.top, bottom: box.bottom - bounds.top, width: box.width };
       });
       const automatic = workflowRoutes(diagram, boxes, ranks, plan, bounds.width);
-      const routes = Object.keys(positions).length || Object.keys(bends).length
-        ? manualWorkflowRoutes(automatic, boxes, bounds.width, bounds.height, bends) : automatic;
+      const routes = Object.keys(positions).length || Object.keys(bends).length || record.edges.some(edge => edge.fromSide || edge.toSide)
+        ? manualWorkflowRoutes(automatic, diagram, boxes, bounds.width, bounds.height, bends) : automatic;
       links.replaceChildren();
       for (const [index, edge] of diagram.edges.entries()) {
         const route = routes[index];
-        const { x2, bottom: y2, labelX, labelY } = route;
+        const { labelX, labelY } = route;
+        const endpoint = route.points.at(-1);
+        const direction = route.toDirection ?? [0, -1];
+        const [x2, y2] = endpoint;
+        const [baseX, baseY] = moveFromEndpoint(endpoint, direction, 6);
+        const perpendicular = [-direction[1] * 4, direction[0] * 4];
         const edgeIndex = index - 1;
         const handle = endHandles[edgeIndex];
         const bendHandle = bendHandles[edgeIndex];
@@ -1965,11 +2022,19 @@
           }
         }
         if (handle) {
-          handle.style.left = x2 + 'px';
-          handle.style.top = y2 - 12 + 'px';
+          const [x, y] = moveFromEndpoint(endpoint, direction, 12);
+          handle.style.left = x + 'px';
+          handle.style.top = y + 'px';
+        }
+        const sourceHandle = sourceHandles[edgeIndex];
+        if (sourceHandle) {
+          const [x, y] = moveFromEndpoint(route.points[0], route.fromDirection ?? [0, 1], 16);
+          sourceHandle.style.left = x + (route.fromDirection?.[0] ? 0 : 13) + 'px';
+          sourceHandle.style.top = y + 'px';
         }
         links.append(svgElement('path', { d: workflowRoutePath(route, routes) +
-          ' M ' + (x2 - 4) + ' ' + (y2 - 5) + ' L ' + x2 + ' ' + y2 + ' L ' + (x2 + 4) + ' ' + (y2 - 5) }));
+          ' M ' + (baseX - perpendicular[0]) + ' ' + (baseY - perpendicular[1]) + ' L ' + x2 + ' ' + y2 +
+          ' L ' + (baseX + perpendicular[0]) + ' ' + (baseY + perpendicular[1]) }));
         if (handle && !requesting) {
           const hit = svgElement('path', { d: workflowRoutePath(route), class: 'workflow-line-hit' });
           hit.addEventListener('click', event => {
