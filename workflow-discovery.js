@@ -372,7 +372,13 @@
         buildMockup(state);
       }
     }), element('span', state.mockupDraft ? '' : 'Next', 'workflow-task-next'));
-    byId('workflow-task-list').replaceChildren(task, build);
+    const tasks = [task, build];
+    if (state.mockupDraft) {
+      const rebuild = element('li');
+      rebuild.append(element('span', '●', 'workflow-task-mark'), taskAction('Rebuild mockup', () => buildMockup(state)));
+      tasks.push(rebuild);
+    }
+    byId('workflow-task-list').replaceChildren(...tasks);
     byId('workflow-edit-controls').append(taskAction('Back to workflow', () => selectProblem(selectedProblem().id)), file);
 
     const title = element('h2', 'Mockups');
@@ -476,8 +482,20 @@
     const label = element('label', 'Screen state');
     label.append(chooser);
     const screen = element('div', '', 'mockup-screen');
-    if (/^#[0-9a-f]{6}$/i.test(draft.accent)) screen.style.setProperty('--mockup-accent', draft.accent);
-    if (/^#[0-9a-f]{6}$/i.test(draft.surface)) screen.style.setProperty('--mockup-surface', draft.surface);
+    const style = draft.style ?? {};
+    const colors = { accent: draft.accent, background: style.background ?? draft.surface,
+      panel: style.panel, text: style.text, border: style.border, header: style.header,
+      'header-text': style.headerText, 'action-text': style.actionText };
+    for (const [name, value] of Object.entries(colors)) {
+      if (/^#[0-9a-f]{6}$/i.test(value)) screen.style.setProperty('--mockup-' + name, value);
+    }
+    const fonts = { sans: 'system-ui, sans-serif', serif: 'Georgia, serif', mono: 'ui-monospace, monospace' };
+    const corners = { square: '0px', soft: '6px', rounded: '16px' };
+    const spacing = { compact: '8px', comfortable: '16px', spacious: '24px' };
+    if (Object.hasOwn(fonts, style.font)) screen.style.setProperty('--mockup-font', fonts[style.font]);
+    if (Object.hasOwn(corners, style.corners)) screen.style.setProperty('--mockup-radius', corners[style.corners]);
+    if (Object.hasOwn(spacing, style.density)) screen.style.setProperty('--mockup-space', spacing[style.density]);
+    if (style.arrangement === 'split') screen.classList.add('mockup-screen-split');
     draft.states.forEach((item, index) => {
       const option = element('option', item.title);
       option.value = String(index);
@@ -487,26 +505,38 @@
       const item = draft.states[Number(chooser.value)];
       const rows = element('dl');
       for (const row of item.rows) rows.append(element('dt', row.label), element('dd', row.value));
-      screen.replaceChildren(element('h4', item.title), rows);
+      const heading = element('h4', item.title);
+      const summary = element('div', '', 'mockup-screen-summary');
+      const actions = element('div', '', 'mockup-screen-actions');
+      summary.append(rows);
+      screen.replaceChildren(heading, summary, actions);
       if (item.fieldLabel) {
         const fieldLabel = element('label', item.fieldLabel);
         const field = element('input');
         field.value = item.fieldValue;
         field.readOnly = true;
         fieldLabel.append(field);
-        screen.append(fieldLabel);
+        actions.append(fieldLabel);
       }
-      if (item.feedback) screen.append(element('p', item.feedback, 'mockup-feedback'));
+      if (item.feedback) actions.append(element('p', item.feedback, 'mockup-feedback'));
       if (item.primaryAction) {
         const button = element('button', item.primaryAction, 'primary');
         button.disabled = true;
-        screen.append(button);
+        actions.append(button);
       }
-      if (item.scenarioIds.length) screen.append(element('p', item.scenarioIds.join(' · '), 'mockup-scenario-refs'));
+      if (item.scenarioIds.length) summary.append(element('p', item.scenarioIds.join(' · '), 'mockup-scenario-refs'));
     }
     chooser.addEventListener('change', showState);
     showState();
     section.append(title, label, screen);
+    if (Array.isArray(style.cues) && style.cues.length) {
+      const cues = element('details');
+      cues.append(element('summary', 'Style choices'));
+      const list = element('ul');
+      for (const cue of style.cues) list.append(element('li', cue));
+      cues.append(list);
+      section.append(cues);
+    }
     if (draft.openQuestion) section.append(element('p', draft.openQuestion, 'mockup-feedback'));
     return section;
   }

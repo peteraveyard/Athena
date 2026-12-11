@@ -162,12 +162,15 @@ body:has(.project-items:not([hidden])) .shell{min-height:calc(100vh - 162px)}
 .mockup-scope summary{cursor:pointer;font-weight:650}
 .mockup-scope p,.mockup-scope h3{margin:10px 0 0}
 .mockup-preview{max-width:640px;margin:18px 0}
-.mockup-screen{border:1px solid #aeb9cd;border-top:6px solid var(--mockup-accent,#532da2);border-radius:10px;background:var(--mockup-surface,#fff);padding:18px}
-.mockup-screen dl{display:grid;grid-template-columns:1fr auto;gap:8px;padding:10px;background:#fff;color:#172239;border-radius:6px}
+.mockup-screen{display:grid;gap:var(--mockup-space,16px);border:1px solid var(--mockup-border,#aeb9cd);border-radius:var(--mockup-radius,8px);background:var(--mockup-background,#f3f4f6);color:var(--mockup-text,#172239);font-family:var(--mockup-font,system-ui,sans-serif);padding:var(--mockup-space,16px)}
+.mockup-screen h4{grid-column:1/-1;margin:0;padding:var(--mockup-space,16px);background:var(--mockup-header,#263552);color:var(--mockup-header-text,#fff);border-radius:var(--mockup-radius,8px)}
+.mockup-screen-summary,.mockup-screen-actions{min-width:0;padding:var(--mockup-space,16px);background:var(--mockup-panel,#fff);border-radius:var(--mockup-radius,8px)}
+.mockup-screen dl{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin:0}
 .mockup-screen dd{margin:0;font-weight:650}
-.mockup-screen h4,.mockup-screen label,.mockup-feedback,.mockup-scenario-refs{background:#fff;color:#172239;padding:6px;border-radius:4px}
-.mockup-screen .primary{margin-top:10px}
-.mockup-feedback,.mockup-scenario-refs{margin-top:8px}
+.mockup-screen input{font:inherit;border-color:var(--mockup-border,#aeb9cd);border-radius:var(--mockup-radius,8px);background:var(--mockup-background,#f3f4f6);color:inherit}
+.mockup-screen .primary{margin-top:10px;border:0;border-radius:var(--mockup-radius,8px);background:var(--mockup-accent,#532da2);color:var(--mockup-action-text,#fff);cursor:default;white-space:normal}
+.mockup-screen .mockup-feedback,.mockup-screen .mockup-scenario-refs{color:inherit;margin-top:8px}
+@media(min-width:650px){.mockup-screen-split{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
 </style>
 </head>
 <body>
@@ -426,6 +429,6 @@ render();
 <script src="diagnostic-ui.js?v=project-areas"></script>
 <script src="project-storage.js?v=linked-capability"></script>
 <script src="capability-canvas.js?v=use-case-drilldown"></script>
-<script src="workflow-discovery.js?v=build-mockup"></script>
+<script src="workflow-discovery.js?v=mockup-reference-style"></script>
 </body>
 </html>
