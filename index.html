@@ -256,6 +256,10 @@ header #project-areas button[aria-pressed="true"]{border-color:#a78bec}
 .impact-choices input{width:auto;margin:0}
 .impact-sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 #impact-title ~ button.primary{margin-top:8px}
+#handover-dialog{width:min(460px,calc(100% - 32px));border:1px solid #dce0eb;border-radius:12px;padding:22px;color:#172239}
+#handover-dialog::backdrop{background:#17223988}
+#handover-dialog .actions,.handover-export-button{margin-top:12px}
+.handover-export-button{margin-left:8px}
 </style>
 </head>
 <body>
@@ -515,9 +519,19 @@ render();
 <div class="actions"><button type="button" id="cancel-new-problem">Cancel</button><button type="submit" class="primary">Create</button></div>
 </form>
 </dialog>
+<dialog id="handover-dialog" aria-labelledby="handover-title">
+<h2 id="handover-title">Export handover</h2>
+<p id="handover-summary"></p>
+<p id="handover-status" role="status"></p>
+<form method="dialog" class="actions">
+<button>Close</button>
+<button type="button" class="primary" id="handover-download">Download ZIP</button>
+</form>
+</dialog>
 <script src="diagnostic-ui.js?v=project-areas"></script>
 <script src="project-storage.js?v=linked-capability"></script>
 <script src="capability-canvas.js?v=use-case-drilldown"></script>
-<script src="workflow-discovery.js?v=impact-checklist"></script>
+<script src="workflow-discovery.js?v=handover-export"></script>
+<script src="handover.js?v=1"></script>
 </body>
 </html>

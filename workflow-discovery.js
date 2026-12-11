@@ -247,9 +247,7 @@
         render();
         byId('impact-title')?.focus();
       }],
-      ['Prepare handover', () => {
-        banner.textContent = 'Handover preparation is not yet available in Athena.';
-      }]
+      ['Prepare handover', () => openHandoverDialog(problemState())]
     ];
     byId('mandatory-task-list').replaceChildren(...tasks.map(([label, action], index) => {
       const row = element('li');
@@ -507,8 +505,123 @@
         message.textContent = 'Athena could not save the impact assessment approval.';
       }
     });
-    pendingArea.append(message, approve);
+    const exportButton = taskAction('Export handover', () => openHandoverDialog(problemState()));
+    exportButton.className = 'handover-export-button';
+    pendingArea.append(message, approve, exportButton);
     updateStatus();
+  }
+
+  function openHandoverDialog(state) {
+    if (requesting || !selectedProblem()) return;
+    const dialog = byId('handover-dialog');
+    const summary = byId('handover-summary');
+    const status = byId('handover-status');
+    const download = byId('handover-download');
+    const item = selectedProblem();
+    const expansion = currentExpansion(state);
+    const assessment = impactItems(state).map(model => ({
+      title: model.title, available: !!model.model, status: currentImpactDecision(state, model) ?? 'pending'
+    }));
+    const name = useCaseName(item);
+    const modelList = assessment.filter(model => model.available).map(model => model.title).join(', ');
+    summary.textContent = name + ' · ZIP with the handover summary, use-case data' +
+      (modelList ? ', and saved diagrams for ' + modelList : '') + '.';
+    status.textContent = '';
+    download.disabled = false;
+    download.onclick = () => {
+      download.disabled = true;
+      try {
+        const capability = assignedCapability(state);
+        const payload = { useCase: { id: item.id, name, subtitle: item.name }, capability: capability ? {
+          id: capability.id, name: capability.name, description: capability.description
+        } : null, state, expansion, assessment, impactApproved: impactAssessmentApproved(state),
+          acceptanceApproved: acceptanceCriteriaApproved(state, expansion) };
+        window.athenaHandover.download(payload, {
+          workflow: (diagram, type) => handoverWorkflowSvg(diagram, state.workflowLayouts?.[type]),
+          information: model => informationClassDiagram(model, 'information'),
+          component: model => informationClassDiagram(model, 'component'),
+          messaging: model => messagingSequenceDiagram(model),
+          mockup: model => mockupPreview(model)
+        });
+        status.textContent = 'Handover ZIP downloaded.';
+      } catch (error) {
+        status.textContent = 'Could not prepare the handover ZIP. ' + error.message;
+      } finally {
+        download.disabled = false;
+      }
+    };
+    dialog.showModal();
+  }
+
+  function handoverWorkflowSvg(record, savedLayout) {
+    const diagram = withBoundaryNodes(record);
+    const ranks = diagram.steps.map(() => 0);
+    for (const edge of [...diagram.edges].sort((a, b) => a.from - b.from)) {
+      ranks[edge.to - 1] = Math.max(ranks[edge.to - 1], ranks[edge.from - 1] + 1);
+    }
+    const plan = planWorkflowRoutes(diagram.edges, ranks);
+    const wrap = value => value.match(/.{1,27}(?:\s|$)|\S{1,27}/g)?.map(line => line.trim()) ?? [];
+    const labels = diagram.steps.map(step => wrap(step.label));
+    const rows = ranks.map((rank, index) => ranks.flatMap((item, id) => item === rank ? [id] : []));
+    const activeLayout = savedLayout?.key === workflowLayoutKey(record) ? savedLayout : null;
+    const width = Math.max(activeLayout?.width ?? 0, 130 + Math.max(...rows.map(row => row.length)) * 240 +
+      (plan.left + plan.right) * 14);
+    const rowOffsets = [30];
+    const boxHeight = index => ['start', 'end'].includes(diagram.steps[index].kind) ? 22 : 40 + 16 * labels[index].length;
+    for (let rank = 0; rank < plan.gaps.length; rank++) {
+      const heights = ranks.flatMap((item, index) => item === rank ? [boxHeight(index)] : []);
+      rowOffsets.push(rowOffsets[rank] + Math.max(...heights) + Math.max(58, 28 * plan.gaps[rank] + 24));
+    }
+    const boxes = diagram.steps.map((step, index) => {
+      const row = rows[index], boundary = step.kind === 'start' || step.kind === 'end';
+      const key = step.kind === 'start' ? 'start' : step.layoutKey ?? index;
+      const [dx, dy] = activeLayout?.positions?.[key] ?? [0, 0];
+      const boxWidth = boundary ? 22 : 200;
+      const top = Math.max(16, rowOffsets[ranks[index]] + dy);
+      const center = width / 2 + (row.indexOf(index) - (row.length - 1) / 2) * 240;
+      const left = Math.max(16, Math.min(width - boxWidth - 16, center - boxWidth / 2 + dx));
+      return { left, top, bottom: top + boxHeight(index), width: boxWidth };
+    });
+    const height = Math.max(...boxes.map(box => box.bottom)) + 45;
+    const svg = svgElement('svg', { width, height, viewBox: '0 0 ' + width + ' ' + height });
+    svg.append(svgElement('rect', { width, height, fill: '#fafbfe' }));
+    const automatic = workflowRoutes(diagram, boxes, ranks, plan, width);
+    const routes = activeLayout || record.edges.some(edge => edge.fromSide || edge.toSide)
+      ? manualWorkflowRoutes(automatic, diagram, boxes, width, height, activeLayout?.bends ?? {}) : automatic;
+    function text(value, x, y, size) {
+      if (!value) return;
+      const node = svgElement('text', { x, y, 'text-anchor': 'middle', fill: '#172239',
+        'font-family': 'system-ui, sans-serif', 'font-size': size });
+      node.textContent = value;
+      svg.append(node);
+    }
+    diagram.edges.forEach((edge, index) => {
+      const route = routes[index];
+      const tip = route.points.at(-1);
+      const direction = route.toDirection ?? [0, -1];
+      const base = moveFromEndpoint(tip, direction, 7);
+      const [dx, dy] = [-direction[1] * 4, direction[0] * 4];
+      svg.append(svgElement('path', { fill: 'none', stroke: '#65789a', 'stroke-width': 1.5,
+        d: workflowRoutePath(route, routes) + ' M ' + (base[0] - dx) + ' ' + (base[1] - dy) +
+          ' L ' + tip.join(' ') + ' L ' + (base[0] + dx) + ' ' + (base[1] + dy) }));
+      const [lx, ly] = activeLayout?.labels?.[index - 1] ?? [0, 0];
+      const [cx, cy] = activeLayout?.comments?.[index - 1] ?? [0, 0];
+      text(edge.label, route.labelX + lx, route.labelY - 6 + ly, 11);
+      text(edge.comment, route.labelX + cx, route.labelY + 13 + cy, 11);
+    });
+    diagram.steps.forEach((step, index) => {
+      const box = boxes[index], center = box.left + box.width / 2;
+      if (step.kind === 'start' || step.kind === 'end') {
+        svg.append(svgElement('circle', { cx: center, cy: box.top + 11, r: 10, fill: '#fafbfe', stroke: '#526689' }));
+        if (step.kind === 'end') text('×', center, box.top + 15, 14);
+        return;
+      }
+      svg.append(svgElement('rect', { x: box.left, y: box.top, width: box.width, height: box.bottom - box.top,
+        rx: 8, fill: step.kind === 'decision' ? '#fff2cd' : '#fff', stroke: '#8799b8' }));
+      text(step.role, center, box.top + 17, 11);
+      labels[index].forEach((line, n) => text(line, center, box.top + 34 + n * 16, 13));
+    });
+    return new XMLSerializer().serializeToString(svg);
   }
 
   function impactThumbnail(item) {
