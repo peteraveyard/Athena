@@ -271,6 +271,27 @@
     }
   }
 
+  function problemForCapability(id) {
+    return problemItems().find(item => item.state.capabilityAssignment?.id === id);
+  }
+
+  function openLinkedProblem(capabilityId) {
+    const item = problemForCapability(capabilityId);
+    if (!item || requesting || !editor.hidden) return;
+    if (!saveItems(problemItems(), item.id, {
+      ...diagnosticState,
+      root: rootForm.hidden ? diagnosticState.root : currentRoot(),
+      draft: currentDraft()
+    })) return;
+    inputDrafts.set(draftKey(), promptField.value);
+    activeArea = 'problem';
+    promptField.value = inputDrafts.get(draftKey()) ?? '';
+    banner.textContent = '';
+    triageOpen = !!item.state.triage;
+    renderDiagnostic();
+    byId('workflow-title').focus();
+  }
+
   function renderCapabilityTasks() {
     const state = problemState();
     const assignment = state.capabilityAssignment;
@@ -788,6 +809,7 @@
 
   window.athenaWorkflow = {
     render, send, validateSaved, validateItems, resetProject, updateNavigation,
+    problemForCapability, openLinkedProblem,
     capabilitySelected: () => activeArea === 'capability',
     assignmentContext: () => activeArea === 'capability' && !!problemState().capabilityAssignment,
     problemSelected: () => activeArea === 'problem'

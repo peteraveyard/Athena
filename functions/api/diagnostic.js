@@ -153,7 +153,7 @@ export async function onRequestPost({ request, env }) {
   const { phase, context, message } = input ?? {};
   if (!['root', 'baseline', 'guardrails', 'capabilities', 'workflow', 'triage', 'capability-assignment'].includes(phase) || !context || typeof context !== 'object' ||
       typeof message !== 'string' || !message.trim() || message.length > 4000 ||
-      (!['root', 'workflow', 'triage'].includes(phase) && !context.approvedRoot?.definition?.trim?.()) ||
+      (!['root', 'workflow', 'triage', 'capability-assignment'].includes(phase) && !context.approvedRoot?.definition?.trim?.()) ||
       (phase === 'capabilities' && (!context.baseline || !context.guardrails))) {
     return json({ error: 'Enter a message and approve the Root Definition before requesting capabilities.' }, 400);
   }

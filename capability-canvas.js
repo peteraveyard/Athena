@@ -64,7 +64,7 @@
   }
 
   function startDrag(event, index, oval) {
-    if (event.button !== 0 || event.target instanceof HTMLTextAreaElement || drag) return;
+    if (event.button !== 0 || event.target.closest('textarea, button') || drag) return;
     const bounds = oval.getBoundingClientRect();
     drag = {
       index, id: event.pointerId,
@@ -138,13 +138,46 @@
     });
     nameBox.append(sizer, input);
     oval.append(grip, nameBox);
+    const problem = window.athenaWorkflow?.problemForCapability(capability.id);
+    let open;
+    if (problem) {
+      open = document.createElement('button');
+      open.type = 'button';
+      open.className = 'graph-open-problem';
+      open.title = 'Open ' + problem.name;
+      const edit = document.createElement('button');
+      edit.type = 'button';
+      edit.className = 'graph-edit-name';
+      edit.textContent = 'Edit';
+      edit.setAttribute('aria-label', 'Edit capability name');
+      const finishEditing = () => {
+        input.hidden = true;
+        open.hidden = false;
+        open.textContent = input.value || 'Open problem situation';
+        open.setAttribute('aria-label', open.textContent + ' · Open ' + problem.name);
+      };
+      open.addEventListener('click', () => window.athenaWorkflow.openLinkedProblem(capability.id));
+      edit.addEventListener('click', () => {
+        open.hidden = true;
+        input.hidden = false;
+        input.focus();
+        input.select();
+      });
+      input.addEventListener('blur', finishEditing);
+      input.addEventListener('keydown', event => {
+        if (event.key === 'Enter') open.focus();
+      });
+      nameBox.append(open);
+      oval.append(edit);
+      finishEditing();
+    }
     oval.addEventListener('pointerdown', event => startDrag(event, index, oval));
     oval.addEventListener('pointermove', event => moveDrag(event, index, oval));
     for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
       oval.addEventListener(type, event => endDrag(event, index, oval));
     }
     ovals.append(oval);
-    return { oval, line, input };
+    return { oval, line, input, open };
   }
 
   function render() {
@@ -201,7 +234,8 @@
     render,
     focusCapability(id) {
       const index = items.findIndex(item => item.id === id);
-      elements[index]?.input.focus();
+      const node = elements[index];
+      (node?.open ?? node?.input)?.focus();
     }
   };
   render();
