@@ -154,7 +154,7 @@
     const outgoing = new Set(edges.map(edge => edge.from));
     steps.forEach((_, index) => {
       if (outgoing.has(index + 1)) return;
-      nodes.push({ kind: 'end', label: 'End' });
+      nodes.push({ kind: 'end', label: 'End', layoutKey: 'end:' + index });
       links.push({ from: index + 2, to: nodes.length, label: '' });
     });
     return { steps: nodes, edges: links };
@@ -1591,7 +1591,7 @@
       }));
     }
     const status = element('p', editingWorkflow
-      ? 'Drag a grip to move an activity or bend a line. Click text to edit it, drag a + to add a line, or drag an arrow end to reconnect it.' : '');
+      ? 'Drag an activity grip, a start or end marker, or a line bend. Click text to edit it, drag a + to add a line, or drag an arrow end to reconnect it.' : '');
     status.setAttribute('role', 'status');
     tools.append(status);
     view.append(tools);
@@ -1845,23 +1845,64 @@
     const widestRow = Math.max(...rows.map((_, rank) => ranks.filter(value => value === rank).length));
     frame.style.minWidth = Math.max(matchingLayout?.width ?? 0,
       leftPadding + rightPadding + widestRow * 130 + (widestRow - 1) * 18) + 'px';
+    function moveNode(node, key, label, className) {
+      const original = positions[key];
+      const place = offset => {
+        node.style.transform = offset ? 'translate(' + offset[0] + 'px, ' + offset[1] + 'px)' : '';
+      };
+      place(original);
+      if (!editingWorkflow) return null;
+      let validPosition = false;
+      return layoutHandle(label, className, (dx, dy) => {
+        const offset = [(original?.[0] ?? 0) + dx, (original?.[1] ?? 0) + dy];
+        place(offset);
+        const bounds = frame.getBoundingClientRect(), box = node.getBoundingClientRect();
+        validPosition = box.left >= bounds.left + 12 && box.right <= bounds.right - 12 &&
+          box.top >= bounds.top + 18 && box.bottom <= bounds.bottom - 18 &&
+          [...frame.querySelectorAll('.workflow-step, .workflow-boundary')].every(other => {
+            if (other === node) return true;
+            const rect = other.getBoundingClientRect();
+            return box.right + 20 <= rect.left || box.left >= rect.right + 20 ||
+              box.bottom + 20 <= rect.top || box.top >= rect.bottom + 20;
+          });
+        if (validPosition) positions[key] = offset;
+        else {
+          place(original);
+          if (original) positions[key] = original;
+          else delete positions[key];
+        }
+        requestDraw();
+      }, moved => {
+        if (moved && validPosition) persistLayout();
+        else {
+          place(original);
+          if (original) positions[key] = original;
+          else delete positions[key];
+          if (moved) status.textContent = 'Keep nodes inside the canvas and leave space between them.';
+          requestDraw();
+        }
+      });
+    }
+
     const nodes = diagram.steps.map((step, index) => {
       const boundary = step.kind === 'start' || step.kind === 'end';
       const node = element('div', boundary && step.kind === 'end' ? '×' : '', boundary
         ? 'workflow-boundary workflow-' + step.kind : 'workflow-step workflow-' + step.kind);
+      const identifier = step.kind === 'start' ? 'start' : step.layoutKey ?? index;
+      const grip = moveNode(node, identifier, boundary ? 'Move ' + step.label + ' node' : 'Move activity ' + step.label,
+        boundary ? 'workflow-boundary-grip' : 'workflow-activity-grip');
       if (boundary) {
-        node.setAttribute('role', 'img');
+        node.setAttribute('role', grip ? 'group' : 'img');
         node.setAttribute('aria-label', step.label);
         node.title = step.label;
+        if (grip) {
+          grip.textContent = '';
+          node.append(grip);
+        }
         rows[ranks[index]].append(node);
         return node;
       }
       if (step.role) node.append(element('small', step.role));
-      const original = positions[index];
-      function place(offset) {
-        node.style.transform = offset ? 'translate(' + offset[0] + 'px, ' + offset[1] + 'px)' : '';
-      }
-      place(original);
       if (editingWorkflow) {
         node.dataset.workflowStep = String(index);
         const text = element('button', step.label, 'workflow-edit-label');
@@ -1900,36 +1941,6 @@
             const steps = record.steps.map((item, itemIndex) => itemIndex === index - 1 ? { ...item, label: wording } : item);
             saveEdit({ ...record, steps }, 'Activity wording saved.');
           });
-        });
-        let validPosition = false;
-        const grip = layoutHandle('Move activity ' + step.label, 'workflow-activity-grip', (dx, dy) => {
-          const offset = [(original?.[0] ?? 0) + dx, (original?.[1] ?? 0) + dy];
-          place(offset);
-          const bounds = frame.getBoundingClientRect(), box = node.getBoundingClientRect();
-          validPosition = box.left >= bounds.left + 12 && box.right <= bounds.right - 12 &&
-            box.top >= bounds.top + 18 && box.bottom <= bounds.bottom - 18 &&
-            [...frame.querySelectorAll('.workflow-step, .workflow-boundary')].every(other => {
-              if (other === node) return true;
-              const rect = other.getBoundingClientRect();
-              return box.right + 20 <= rect.left || box.left >= rect.right + 20 ||
-                box.bottom + 20 <= rect.top || box.top >= rect.bottom + 20;
-            });
-          if (validPosition) positions[index] = offset;
-          else {
-            place(original);
-            if (original) positions[index] = original;
-            else delete positions[index];
-          }
-          requestDraw();
-        }, moved => {
-          if (moved && validPosition) persistLayout();
-          else {
-            place(original);
-            if (original) positions[index] = original;
-            else delete positions[index];
-            if (moved) status.textContent = 'Keep activities inside the canvas and leave space between them.';
-            requestDraw();
-          }
         });
         node.append(grip, text, connectionHandle('+', 'Add connection from ' + step.label, { from: index }, 'workflow-add-handle'));
         for (const side of ['left', 'right']) {
@@ -2262,8 +2273,13 @@
     if (layout?.key === workflowLayoutKey(previous)) {
       const positions = {};
       for (const [index, offset] of Object.entries(layout.positions)) {
-        const nextIndex = diagram.steps.indexOf(previous.steps[Number(index) - 1]);
-        positions[nextIndex < 0 ? index : nextIndex + 1] = offset;
+        if (index === 'start') { positions.start = offset; continue; }
+        const boundary = index.startsWith('end:');
+        const oldIndex = boundary ? Number(index.slice(4)) : Number(index) - 1;
+        const nextIndex = diagram.steps.indexOf(previous.steps[oldIndex]);
+        const stepIndex = nextIndex < 0 ? oldIndex : nextIndex;
+        if (boundary && !diagram.edges.some(edge => edge.from === stepIndex + 1)) positions['end:' + stepIndex] = offset;
+        if (!boundary) positions[stepIndex + 1] = offset;
       }
       const bends = {};
       for (const [index, bend] of Object.entries(layout.bends)) {
@@ -2397,12 +2413,12 @@
       }
     }
     if (state.workflowLayouts !== undefined) {
-      const points = value => value && Object.entries(value).every(([index, point]) =>
-        /^\d+$/.test(index) && Array.isArray(point) && point.length === 2 && point.every(Number.isFinite));
+      const points = (value, allowBoundary = false) => value && Object.entries(value).every(([index, point]) =>
+        (/^\d+$/.test(index) || (allowBoundary && /^(?:start|end:\d+)$/.test(index))) && Array.isArray(point) && point.length === 2 && point.every(Number.isFinite));
       for (const type of ['blueSky', 'expanded']) {
         const layout = state.workflowLayouts?.[type];
         if (layout !== undefined && (typeof layout?.key !== 'string' || !Number.isFinite(layout.width) ||
-            !points(layout.positions) || !points(layout.bends))) throw new Error('The saved workflow layout is invalid.');
+            !points(layout.positions, true) || !points(layout.bends))) throw new Error('The saved workflow layout is invalid.');
       }
     }
     if (state.acceptanceReview !== undefined && (typeof state.acceptanceReview?.source !== 'string' ||

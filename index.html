@@ -239,6 +239,9 @@ header #project-areas button[aria-pressed="true"]{border-color:#a78bec}
 .workflow-side-left{left:-9px}
 .workflow-side-right{right:-9px}
 .workflow-source-handle{width:17px;height:17px;border-style:dashed}
+.workflow-boundary:has(.workflow-boundary-grip){position:relative}
+.workflow-boundary-grip{inset:-5px;width:26px;height:26px;border-radius:50%;background:transparent;border:0}
+.workflow-boundary-grip:hover,.workflow-boundary-grip:focus-visible{outline:2px solid #7155a8}
 </style>
 </head>
 <body>
@@ -501,6 +504,6 @@ render();
 <script src="diagnostic-ui.js?v=project-areas"></script>
 <script src="project-storage.js?v=linked-capability"></script>
 <script src="capability-canvas.js?v=use-case-drilldown"></script>
-<script src="workflow-discovery.js?v=workflow-side-ports"></script>
+<script src="workflow-discovery.js?v=draggable-boundaries"></script>
 </body>
 </html>
