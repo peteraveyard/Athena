@@ -31,6 +31,14 @@ If a decision is answered or partial, return the full updated workflow even when
 When the PO supplies a correction, return the complete revised diagram with retained scope and updated decisions.
 Only the separate Confirm workflow action in the UI can approve a diagram. Stay within high-level discovery.`;
 
+const triageInstructions = `Run Obsidian Scenario Triage from the confirmed workflow revision.
+Return distinct candidate paths linked to 1-based activity numbers. Cover the main success, alternatives,
+rejections, exceptions and boundaries where relevant. For a voucher workflow, consider a valid voucher,
+an already redeemed voucher and payment failure after discounting. Preserve exclusions and rules.
+Keep inferred paths provisional. Describe the expected outcome or what is unclear without inventing policy.
+For material ambiguity, scope, ownership or risk, provide one focused question for the PO; otherwise leave question empty.
+Do not change the confirmed workflow or make scope decisions.`;
+
 const string = { type: 'string' };
 function object(properties) {
   return { type: 'object', properties, required: Object.keys(properties), additionalProperties: false };
@@ -56,6 +64,15 @@ const decisionUpdate = object({
   question: { type: 'integer' },
   status: { type: 'string', enum: ['answered', 'partial', 'open'] },
   text: string
+});
+
+const scenario = object({
+  title: string,
+  pathType: { type: 'string', enum: ['Success', 'Alternative', 'Rejection', 'Exception', 'Boundary'] },
+  condition: string,
+  outcome: string,
+  steps: { type: 'array', items: { type: 'integer' } },
+  question: string
 });
 
 const workflow = object({
@@ -129,14 +146,21 @@ export async function onRequestPost({ request, env }) {
   }
 
   const { phase, context, message } = input ?? {};
-  if (!['root', 'baseline', 'guardrails', 'capabilities', 'workflow'].includes(phase) || !context || typeof context !== 'object' ||
+  if (!['root', 'baseline', 'guardrails', 'capabilities', 'workflow', 'triage'].includes(phase) || !context || typeof context !== 'object' ||
       typeof message !== 'string' || !message.trim() || message.length > 4000 ||
-      (!['root', 'workflow'].includes(phase) && !context.approvedRoot?.definition?.trim?.()) ||
+      (!['root', 'workflow', 'triage'].includes(phase) && !context.approvedRoot?.definition?.trim?.()) ||
       (phase === 'capabilities' && (!context.baseline || !context.guardrails))) {
     return json({ error: 'Enter a message and approve the Root Definition before requesting capabilities.' }, 400);
   }
 
-  const schema = object(phase === 'workflow' ? { reply: string, workflow: nullable(workflow),
+  if (phase === 'triage' && (!Number.isInteger(context.revision) || context.revision < 1 ||
+      context.confirmedRevision !== context.revision || !normalizeWorkflow(context.diagram) ||
+      !Array.isArray(context.diagram.openDecisions) || context.diagram.openDecisions.length)) {
+    return json({ error: 'Confirm the current workflow and resolve its open questions before starting Scenario Triage.' }, 400);
+  }
+
+  const schema = object(phase === 'triage' ? { scenarios: { type: 'array', items: scenario } }
+    : phase === 'workflow' ? { reply: string, workflow: nullable(workflow),
       decisionUpdates: { type: 'array', items: decisionUpdate } }
     : phase === 'root'
     ? { reply: string, root: nullable(root), evidence, openQuestion: string }
@@ -151,9 +175,9 @@ export async function onRequestPost({ request, env }) {
       body: JSON.stringify({
         model: 'gpt-4.1-mini',
         store: false,
-        instructions: phase === 'workflow' ? workflowInstructions : diagnostic + '\nCurrent phase: ' + phase,
+        instructions: phase === 'triage' ? triageInstructions : phase === 'workflow' ? workflowInstructions : diagnostic + '\nCurrent phase: ' + phase,
         input: JSON.stringify(repair ? { context, message, repair } : { context, message }),
-        max_output_tokens: 2200,
+        max_output_tokens: phase === 'triage' ? 4800 : 2200,
         text: { format: { type: 'json_schema', name: 'athena_diagnostic', strict: true, schema } }
       })
     });

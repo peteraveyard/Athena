@@ -111,6 +111,13 @@ header #save-project-status{min-width:0;overflow-wrap:anywhere;color:#d5ddf0;fon
 .graph-oval .drag-handle{flex:none;font-size:15px;color:#7155a8;user-select:none}
 .overview-viewport .graph-canvas{overflow:hidden}
 @media(max-width:600px){.graph-root{width:86%;padding:10px}.graph-root p{font-size:12px}.graph-oval{min-width:min(125px,80%)}}
+.workflow-task-action{grid-column:2/-1;justify-self:start;font-size:12px;padding:5px 8px}
+#workflow-triage{padding:20px 24px;border-top:1px solid #dce0eb}
+#workflow-triage h3,#workflow-triage h4{margin:0 0 8px}
+#workflow-triage .triage-scenario{padding:14px 0;border-bottom:1px solid #e4e9f2}
+#workflow-triage .triage-scenario p{margin-bottom:7px}
+#workflow-triage label{margin:8px 0}
+#workflow-triage .triage-confirm{margin-top:12px}
 </style>
 </head>
 <body>
@@ -359,6 +366,6 @@ render();
 <script src="diagnostic-ui.js?v=project-areas"></script>
 <script src="project-storage.js?v=project-areas"></script>
 <script src="capability-canvas.js"></script>
-<script src="workflow-discovery.js?v=sidebar-tasks"></script>
+<script src="workflow-discovery.js?v=scenario-triage"></script>
 </body>
 </html>

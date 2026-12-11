@@ -9,6 +9,7 @@
   const areaButtons = [...byId('project-areas').querySelectorAll('button[data-area]')];
   const inputDrafts = new Map();
   let activeArea = null;
+  let triageOpen = false;
 
   function problemState() {
     return diagnosticState.problemSituation ?? { brief: '', revision: 0, diagram: null, confirmedRevision: null, turns: [] };
@@ -36,6 +37,7 @@
 
   function resetProject() {
     inputDrafts.clear();
+    triageOpen = false;
     activeArea = problemStarted() ? 'problem' : capabilityStarted() ? 'capability' : null;
   }
 
@@ -90,7 +92,7 @@
       ['Draft the Blue-Sky workflow', !!state.diagram],
       ['Resolve open workflow questions', !!state.diagram && !questionCount],
       ['Confirm the Blue-Sky workflow', confirmed],
-      ['Scenario Triage', false],
+      ['Scenario Triage', triageComplete(state)],
       ['Verify the expanded workflow and business rules', false],
       ['Wireframe walkthrough (optional)', false],
       ['Review and approve acceptance tests', false],
@@ -108,6 +110,23 @@
       const status = element('span', index === next ? 'Next' : '', 'workflow-task-next');
       item.setAttribute('aria-label', label + ', ' + (done ? 'completed' : index === next ? 'next task' : 'pending'));
       item.append(mark, title, status);
+      let action;
+      if (index === 2 && questionCount) {
+        action = taskAction('Answer next question', () => {
+          banner.textContent = state.diagram.openDecisions[0];
+          promptField.focus();
+        });
+      } else if (index === 3 && state.diagram) {
+        action = taskAction('Review workflow', () => {
+          const target = byId('confirm-workflow') ?? byId('workflow-title');
+          target.scrollIntoView({ block: 'center' });
+          target.focus();
+        });
+      } else if (index === 4 && (state.triage || canStartTriage(state))) {
+        action = taskAction(state.triage ? 'Continue Scenario Triage' : 'Start Scenario Triage',
+          () => openTriage(state));
+      }
+      if (action) item.append(action);
       if (index === 2 && questionCount) {
         for (const question of state.diagram.openDecisions) {
           item.append(element('p', question, 'workflow-task-question'));
@@ -115,6 +134,163 @@
       }
       return item;
     }));
+  }
+
+  function taskAction(label, handler) {
+    const button = element('button', label, 'workflow-task-action');
+    button.type = 'button';
+    button.disabled = requesting;
+    button.addEventListener('click', handler);
+    return button;
+  }
+
+  function canStartTriage(state) {
+    return !!state.diagram && state.confirmedRevision === state.revision && !state.diagram.openDecisions.length;
+  }
+
+  function triageComplete(state) {
+    return canStartTriage(state) && state.triage?.workflowRevision === state.revision &&
+      !!state.triage.confirmed && state.triage.scenarios.every(item =>
+        item.disposition === 'excluded' || !item.question || !!item.answer);
+  }
+
+  function saveTriage(triage) {
+    const state = problemState();
+    if (!saveDiagnostic({ ...diagnosticState, problemSituation: { ...state, triage } })) return false;
+    render();
+    return true;
+  }
+
+  function showTriagePanel() {
+    const panel = byId('workflow-triage');
+    panel?.scrollIntoView({ block: 'start' });
+    panel?.focus();
+  }
+
+  async function openTriage(state) {
+    if (requesting || problemState() !== state) return;
+    if (state.triage) {
+      triageOpen = true;
+      render();
+      showTriagePanel();
+      return;
+    }
+    if (!canStartTriage(state)) return;
+    if (!accessField.value) {
+      banner.textContent = 'Open Project and enter your AI access code to start Scenario Triage.';
+      return;
+    }
+    requesting = true;
+    triageOpen = true;
+    byId('diagnostic-send').disabled = true;
+    banner.textContent = '';
+    render();
+    showTriagePanel();
+    try {
+      const response = await fetch('/api/diagnostic', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Athena-Access-Code': accessField.value },
+        body: JSON.stringify({ phase: 'triage', message: 'Generate the candidate scenario backlog.',
+          context: { diagram: state.diagram, brief: state.brief, revision: state.revision,
+            confirmedRevision: state.confirmedRevision, turns: state.turns ?? [] } })
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Athena could not start Scenario Triage.');
+      const rows = result.scenarios;
+      if (!Array.isArray(rows) || !rows.length || rows.length > 40 ||
+          !rows.every(row => row?.title?.trim() && Array.isArray(row.steps) && row.steps.length &&
+            row.steps.every(step => Number.isInteger(step) && step >= 1 && step <= state.diagram.steps.length) &&
+            [row.pathType, row.condition, row.outcome, row.question].every(value => typeof value === 'string'))) {
+        throw new Error('Athena returned an incomplete scenario backlog. Try Start Scenario Triage again.');
+      }
+      const titles = new Set();
+      const scenarios = [];
+      for (const row of rows) {
+        const title = row.title.trim().toLowerCase();
+        if (titles.has(title)) continue;
+        titles.add(title);
+        scenarios.push({ ...row, id: 'SC-' + String(scenarios.length + 1).padStart(2, '0'),
+          disposition: 'retained', rationale: '', answer: '' });
+      }
+      saveTriage({ workflowRevision: state.revision, confirmed: false, scenarios,
+        workflowSteps: state.diagram.steps.map(step => step.label) });
+    } catch (error) {
+      banner.textContent = error.message;
+      triageOpen = false;
+    } finally {
+      requesting = false;
+      byId('diagnostic-send').disabled = false;
+      render();
+      if (triageOpen) showTriagePanel();
+    }
+  }
+
+  function renderTriage(state) {
+    const panel = element('section');
+    panel.id = 'workflow-triage';
+    panel.tabIndex = -1;
+    panel.append(element('h3', 'Scenario Triage'));
+    const triage = state.triage;
+    if (!triage) {
+      panel.append(element('p', 'Athena is drafting the scenario backlog…'));
+      return panel;
+    }
+    const stale = triage.workflowRevision !== state.revision;
+    panel.append(element('p', stale
+      ? 'Review required. This backlog is based on workflow revision ' + triage.workflowRevision +
+        '. The workflow is now at revision ' + state.revision + '. Prior decisions are retained.'
+      : 'Workflow revision ' + triage.workflowRevision + ' · ' + (triage.confirmed ? 'Backlog confirmed' : 'Draft backlog')));
+    for (const scenario of triage.scenarios) {
+      const card = element('section', '', 'triage-scenario');
+      card.append(element('h4', scenario.id + ' · ' + scenario.title),
+        element('p', scenario.pathType + ' · ' + (scenario.disposition === 'excluded' ? 'Excluded' : 'Retained')),
+        element('p', scenario.condition), element('p', scenario.outcome),
+        element('p', 'Workflow: ' + scenario.steps.map(step => step + '. ' +
+          (triage.workflowSteps?.[step - 1] ?? '')).join(' · ')));
+      function update(changes, reopen = false) {
+        if (requesting || stale || problemState().triage !== triage) return;
+        saveTriage({ ...triage, confirmed: reopen ? false : triage.confirmed,
+          scenarios: triage.scenarios.map(item => item.id === scenario.id ? { ...item, ...changes } : item) });
+      }
+      if (scenario.disposition === 'excluded') {
+        card.append(element('p', 'Exclusion rationale: ' + scenario.rationale));
+        if (!stale) card.append(taskAction('Retain scenario', () => update({ disposition: 'retained', rationale: '' }, true)));
+      } else {
+        if (scenario.question) {
+          card.append(element('p', scenario.question));
+          if (scenario.answer || !stale) {
+            const answer = field('Decision for ' + scenario.id, scenario.answer, true, 1200);
+            answer.input.readOnly = stale;
+            card.append(answer.wrapper);
+            if (!stale) card.append(taskAction('Save decision', () => {
+              const value = answer.input.value.trim();
+              if (!value) { answer.input.focus(); return; }
+              update({ answer: value });
+            }));
+          }
+        }
+        if (!stale) {
+          const exclusion = element('details');
+          exclusion.append(element('summary', 'Exclude scenario'));
+          const reason = field('Reason for excluding ' + scenario.id, '', true, 1200);
+          exclusion.append(reason.wrapper, taskAction('Confirm exclusion', () => {
+            const rationale = reason.input.value.trim();
+            if (!rationale) { reason.input.focus(); return; }
+            update({ disposition: 'excluded', rationale, excludedAt: new Date().toISOString() }, true);
+          }));
+          card.append(exclusion);
+        }
+      }
+      panel.append(card);
+    }
+    if (!stale && !triage.confirmed) {
+      const button = taskAction('Confirm scenario backlog', () => {
+        if (!requesting && problemState().triage === triage) saveTriage({ ...triage, confirmed: true });
+      });
+      button.classList.add('primary', 'triage-confirm');
+      panel.append(button);
+    }
+    return panel;
   }
 
   function diagramView(record) {
@@ -222,6 +398,7 @@
     const header = element('div', '', 'workflow-top');
     const heading = element('h2', state.diagram?.title || 'Workflow Discovery');
     heading.id = 'workflow-title';
+    heading.tabIndex = -1;
     header.append(heading);
     if (state.diagram) {
       const confirmed = state.confirmedRevision === state.revision;
@@ -240,6 +417,7 @@
         const actions = element('div', '', 'workflow-actions');
         const confirm = element('button', 'Confirm workflow', 'primary');
         confirm.type = 'button';
+        confirm.id = 'confirm-workflow';
         confirm.disabled = requesting;
         confirm.addEventListener('click', () => {
           if (requesting || diagnosticState.problemSituation !== state) return;
@@ -252,6 +430,7 @@
       byId('overview-viewport').replaceChildren();
       byId('overview-viewport').style.height = '';
     }
+    if (triageOpen) workspace.append(renderTriage(state));
     if (state.turns?.length) {
       const history = element('details', '', 'workflow-notes');
       history.append(element('summary', 'Full conversation'));
@@ -318,6 +497,12 @@
       throw new Error('The saved workflow conversation is invalid.');
     }
     if (state.diagram !== null) validateDiagram(state.diagram);
+    if (state.triage !== undefined && (!state.triage || !Number.isInteger(state.triage.workflowRevision) ||
+        !Array.isArray(state.triage.scenarios) || !state.triage.scenarios.every(item =>
+          typeof item?.id === 'string' && typeof item.title === 'string' && Array.isArray(item.steps) &&
+          ['retained', 'excluded'].includes(item.disposition)))) {
+      throw new Error('The saved scenario backlog is invalid.');
+    }
   }
 
   for (const button of areaButtons) {
