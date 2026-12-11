@@ -383,7 +383,30 @@
     row.append(mark, taskAction(model ? 'Rebuild information model' : 'Build information model',
       () => buildInformationModel(state)), element('span', model ? '' : 'Next', 'workflow-task-next'));
     if (requesting) row.append(element('span', 'Building information model…', 'triage-progress workflow-task-progress'));
-    byId('workflow-task-list').replaceChildren(row);
+    const tasks = [row];
+    if (model?.openQuestions.length || state.informationAnswers?.length) {
+      const update = element('li');
+      const done = !model?.openQuestions.length && state.informationAnswers?.every(item => item.applied);
+      update.dataset.status = done ? 'done' : 'next';
+      const mark = element('span', done ? '✓' : '●', 'workflow-task-mark');
+      mark.setAttribute('aria-hidden', 'true');
+      update.append(mark, taskAction('Update information model', () => {
+        const latest = problemState();
+        if (latest.informationAnswers?.some(item => !item.applied)) {
+          buildInformationModel(latest, true);
+        } else {
+          const question = byId('information-questions')?.querySelector('textarea');
+          if (question) {
+            question.focus();
+            question.scrollIntoView({ block: 'center' });
+          } else {
+            byId('information-title')?.focus();
+          }
+        }
+      }));
+      tasks.push(update);
+    }
+    byId('workflow-task-list').replaceChildren(...tasks);
     if (!model) return;
 
     pendingArea.append(informationClassDiagram(model));
@@ -398,7 +421,46 @@
       glossary.append(attributes);
     }
     pendingArea.append(glossary);
-    if (model.openQuestions.length) pendingArea.append(notes('Open information questions', model.openQuestions));
+    if (model.openQuestions.length) pendingArea.append(informationQuestions(state, model));
+    const applied = state.informationAnswers?.filter(item => item.applied) ?? [];
+    if (applied.length) {
+      const details = element('details', '', 'information-glossary');
+      details.append(element('summary', 'Applied information decisions'));
+      const list = element('dl');
+      for (const item of applied) list.append(element('dt', item.question), element('dd', item.answer));
+      details.append(list);
+      pendingArea.append(details);
+    }
+  }
+
+  function informationQuestions(state, model) {
+    const section = element('section');
+    section.id = 'information-questions';
+    section.append(element('h3', 'Open information questions'),
+      element('p', 'Answer the questions you can, then select Update information model in the task list.'));
+    const itemId = selectedProblem()?.id;
+    for (const question of model.openQuestions) {
+      const key = decisionKey(question);
+      const saved = state.informationAnswers?.find(item => decisionKey(item.question) === key);
+      const answer = field(question, saved?.answer ?? '', true, 1200);
+      answer.input.readOnly = requesting;
+      const status = element('p', saved?.answer ? 'Answer saved. Ready to update.' : '');
+      status.setAttribute('role', 'status');
+      answer.input.addEventListener('change', () => {
+        const latest = problemState();
+        if (requesting || selectedProblem()?.id !== itemId || latest.informationModel !== model) return;
+        const value = answer.input.value.trim();
+        const answers = latest.informationAnswers ?? [];
+        if (value === (answers.find(item => decisionKey(item.question) === key)?.answer ?? '')) return;
+        const next = answers.filter(item => decisionKey(item.question) !== key);
+        if (value) next.push({ question, answer: value, applied: false });
+        status.textContent = saveProblem({ ...latest, informationAnswers: next })
+          ? (value ? 'Answer saved. Ready to update.' : 'Answer cleared.')
+          : 'Athena could not save this answer. Try again.';
+      });
+      section.append(answer.wrapper, status);
+    }
+    return section;
   }
 
   function informationClassDiagram(model) {
@@ -474,7 +536,7 @@
     return section;
   }
 
-  async function buildInformationModel(state) {
+  async function buildInformationModel(state, updating = false) {
     if (requesting || problemState() !== state) return;
     if (!accessField.value || !state.diagram) {
       informationStatus = !state.diagram ? 'Draft the use-case workflow before building its information model.'
@@ -485,25 +547,29 @@
     }
     const expansion = currentExpansion(state);
     requesting = true;
-    informationStatus = 'Athena is building the information model…';
+    informationStatus = updating ? 'Athena is updating the information model…' : 'Athena is building the information model…';
     try {
       render();
       const response = await fetch('/api/diagnostic', {
         method: 'POST',
         signal: AbortSignal.timeout(55000),
         headers: { 'Content-Type': 'application/json', 'X-Athena-Access-Code': accessField.value },
-        body: JSON.stringify({ phase: 'information-model', message: 'Draft the logical information model for this use case.',
+        body: JSON.stringify({ phase: 'information-model', message: updating ? 'Update the information model using the saved answers.' : 'Draft the logical information model for this use case.',
           context: { useCase: useCaseName(selectedProblem()), brief: state.brief, evaluation: state.evaluation,
             diagram: expansion?.workflow ?? state.diagram,
             scenarios: state.triage?.scenarios.filter(item => item.disposition === 'retained') ?? [],
-            rules: expansion?.rules ?? [] } })
+            rules: expansion?.rules ?? [], currentModel: state.informationModel,
+            decisionAnswers: (state.informationAnswers ?? []).map(({ question, answer }) => ({ question, answer })) } })
       });
       const informationModel = await response.json().catch(() => null);
       if (!response.ok || !informationModel?.entities?.length) {
         throw new Error(informationModel?.error || 'Athena could not build the information model. Try again.');
       }
-      if (!saveProblem({ ...state, informationModel })) throw new Error('Athena could not save the information model.');
-      informationStatus = 'Draft information model saved with this use case.';
+      const informationAnswers = (state.informationAnswers ?? []).map(item => ({ ...item, applied: true }));
+      const answered = new Set(informationAnswers.map(item => decisionKey(item.question)));
+      informationModel.openQuestions = informationModel.openQuestions.filter(question => !answered.has(decisionKey(question)));
+      if (!saveProblem({ ...state, informationModel, informationAnswers })) throw new Error('Athena could not save the information model.');
+      informationStatus = updating ? 'Information model updated and saved.' : 'Draft information model saved with this use case.';
     } catch (error) {
       const reason = error.name === 'TimeoutError' ? 'Athena timed out building the model. Try again.' : error.message;
       informationStatus = state.informationModel ? reason + ' The saved model is still shown.' : reason;
@@ -1414,6 +1480,11 @@
     if (state.evaluation !== undefined && (!state.evaluation ||
         typeof state.evaluation.inaction !== 'string' || typeof state.evaluation.value !== 'string')) {
       throw new Error('The saved impact and value statements are invalid.');
+    }
+    if (state.informationAnswers !== undefined && (!Array.isArray(state.informationAnswers) ||
+        !state.informationAnswers.every(item => typeof item?.question === 'string' &&
+          typeof item.answer === 'string' && typeof item.applied === 'boolean'))) {
+      throw new Error('The saved information model answers are invalid.');
     }
     if (state.informationModel !== undefined && (!Array.isArray(state.informationModel?.entities) ||
         !state.informationModel.entities.every(item => Array.isArray(item?.attributes)) ||
