@@ -10,7 +10,8 @@
   const inputDrafts = new Map();
   let activeArea = null;
   let showUseCaseDiagram = false;
-  let showMockups = false;
+  let relatedView = 'workflow';
+  let informationStatus = '';
   let styleReferenceMessage = '';
   let useCaseCapabilityId = null;
   let triageOpen = false;
@@ -101,7 +102,8 @@
 
   function resetProject() {
     inputDrafts.clear();
-    showMockups = false;
+    relatedView = 'workflow';
+    informationStatus = '';
     styleReferenceMessage = '';
     showUseCaseDiagram = false;
     useCaseCapabilityId = null;
@@ -188,7 +190,7 @@
       ['Verify the expanded workflow and business rules', !!currentExpansion(state)?.verified,
         () => openExpansion(state)],
       ['Mockups', false, () => {
-        showMockups = true;
+        relatedView = 'mockup';
         styleReferenceMessage = '';
         render();
         byId('mockups-title').focus();
@@ -343,6 +345,122 @@
     pendingArea.append(diagram);
   }
 
+  function relatedModelLinks() {
+    const nav = element('nav', '', 'related-model-links');
+    nav.setAttribute('aria-label', 'Related use case models');
+    for (const [view, label] of [
+      ['workflow', 'Workflow'], ['mockup', 'Mockup'], ['information', 'Information'],
+      ['component', 'Component'], ['messaging', 'Messaging']
+    ]) {
+      const enabled = ['workflow', 'mockup', 'information'].includes(view);
+      const link = element('button', label);
+      link.type = 'button';
+      link.disabled = !enabled || requesting;
+      if (relatedView === view) link.setAttribute('aria-current', 'page');
+      if (enabled) link.addEventListener('click', () => {
+        if (requesting || relatedView === view) return;
+        relatedView = view;
+        render();
+        byId({ workflow: 'workflow-title', mockup: 'mockups-title', information: 'information-title' }[view])?.focus();
+      });
+      nav.append(link);
+    }
+    return nav;
+  }
+
+  function renderInformation(state) {
+    const model = state.informationModel;
+    const heading = element('h2', 'Information Model');
+    heading.id = 'information-title';
+    heading.tabIndex = -1;
+    const message = element('p', informationStatus);
+    message.setAttribute('role', 'status');
+    pendingArea.append(heading, element('p', useCaseName(selectedProblem())), relatedModelLinks(), message);
+    const row = element('li');
+    row.dataset.status = model ? 'done' : 'next';
+    const mark = element('span', model ? '✓' : '●', 'workflow-task-mark');
+    mark.setAttribute('aria-hidden', 'true');
+    row.append(mark, taskAction('Build information model', () => {
+      if (model) byId('information-entities').scrollIntoView({ block: 'start' });
+      else buildInformationModel(state);
+    }), element('span', model ? '' : 'Next', 'workflow-task-next'));
+    byId('workflow-task-list').replaceChildren(row);
+    if (!model) return;
+
+    const entitiesHeading = element('h3', 'Entities');
+    entitiesHeading.id = 'information-entities';
+    const entities = element('div', '', 'information-entities');
+    for (const item of model.entities) {
+      const card = element('section', '', 'information-entity');
+      card.append(element('h4', item.name), element('p', item.description));
+      const attributes = element('dl');
+      for (const attribute of item.attributes) {
+        attributes.append(element('dt', attribute.name), element('dd', attribute.description));
+      }
+      card.append(attributes);
+      entities.append(card);
+    }
+    pendingArea.append(entitiesHeading, entities);
+    if (model.relationships.length) {
+      const table = element('table', '', 'information-relationships');
+      table.append(element('caption', 'Relationships'));
+      const head = element('thead');
+      const header = element('tr');
+      for (const label of ['From', 'Relationship', 'To', 'Multiplicity']) {
+        const cell = element('th', label);
+        cell.scope = 'col';
+        header.append(cell);
+      }
+      head.append(header);
+      const body = element('tbody');
+      for (const relation of model.relationships) {
+        const row = element('tr');
+        for (const value of [relation.from, relation.label, relation.to, relation.multiplicity]) row.append(element('td', value));
+        body.append(row);
+      }
+      table.append(head, body);
+      pendingArea.append(table);
+    }
+    if (model.openQuestions.length) pendingArea.append(notes('Open information questions', model.openQuestions));
+  }
+
+  async function buildInformationModel(state) {
+    if (requesting || problemState() !== state) return;
+    if (!accessField.value || !state.diagram) {
+      informationStatus = !state.diagram ? 'Draft the use-case workflow before building its information model.'
+        : 'Enter the AI access code under Project to build the information model.';
+      render();
+      return;
+    }
+    const expansion = currentExpansion(state);
+    requesting = true;
+    informationStatus = 'Athena is building the information model…';
+    render();
+    try {
+      const response = await fetch('/api/diagnostic', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Athena-Access-Code': accessField.value },
+        body: JSON.stringify({ phase: 'information-model', message: 'Draft the logical information model for this use case.',
+          context: { useCase: useCaseName(selectedProblem()), brief: state.brief, evaluation: state.evaluation,
+            diagram: expansion?.workflow ?? state.diagram,
+            scenarios: state.triage?.scenarios.filter(item => item.disposition === 'retained') ?? [],
+            rules: expansion?.rules ?? [] } })
+      });
+      const informationModel = await response.json().catch(() => null);
+      if (!response.ok || !informationModel?.entities?.length) {
+        throw new Error(informationModel?.error || 'Athena could not build the information model. Try again.');
+      }
+      if (!saveProblem({ ...state, informationModel })) throw new Error('Athena could not save the information model.');
+      informationStatus = 'Draft information model saved with this use case.';
+    } catch (error) {
+      informationStatus = error.message;
+    } finally {
+      requesting = false;
+      render();
+      byId('information-title')?.focus();
+    }
+  }
+
   function renderMockups(state) {
     const reference = state.mockupStyleReference;
     const file = element('input');
@@ -384,7 +502,7 @@
     const title = element('h2', 'Mockups');
     title.id = 'mockups-title';
     title.tabIndex = -1;
-    pendingArea.append(title, element('p', useCaseName(selectedProblem())));
+    pendingArea.append(title, element('p', useCaseName(selectedProblem())), relatedModelLinks());
     const message = element('p', styleReferenceMessage, 'mockup-upload-status');
     message.setAttribute('role', 'status');
     pendingArea.append(message);
@@ -1079,17 +1197,19 @@
   function render() {
     const state = problemState();
     const isUseCaseDiagram = activeArea === 'problem' && showUseCaseDiagram;
-    const isMockups = activeArea === 'problem' && showMockups && !isUseCaseDiagram;
-    const isProblem = activeArea === 'problem' && !isUseCaseDiagram && !isMockups;
+    const hasDetail = activeArea === 'problem' && !isUseCaseDiagram;
+    const isMockups = hasDetail && relatedView === 'mockup';
+    const isInformation = hasDetail && relatedView === 'information';
+    const isProblem = hasDetail && relatedView === 'workflow';
     const isCapability = activeArea === 'capability';
     const workflowControls = byId('workflow-edit-controls');
     workflowControls.replaceChildren(...(isProblem ? [evaluationView(state, true)] : []));
     const isPending = !!activeArea && !isProblem && !isCapability;
     updateNavigation();
-    renderItems(isProblem || isUseCaseDiagram || isMockups);
+    renderItems(activeArea === 'problem');
     workspace.hidden = !isProblem;
     intake.hidden = !isProblem || !!state.brief;
-    byId('workflow-tasks').hidden = !isProblem && !isCapability && !isMockups;
+    byId('workflow-tasks').hidden = !isProblem && !isCapability && !isMockups && !isInformation;
     if (isProblem) renderTasks(state);
     if (isCapability) renderCapabilityTasks();
     capabilityWorkspace.hidden = !isCapability;
@@ -1109,6 +1229,7 @@
       pendingArea.replaceChildren();
       if (isUseCaseDiagram) renderUseCaseDiagram();
       else if (isMockups) renderMockups(state);
+      else if (isInformation) renderInformation(state);
       else if (isPending) {
         const label = areaButtons.find(button => button.dataset.area === activeArea)?.textContent;
         pendingArea.append(element('h2', label), element('p', 'This area is not available yet.'));
@@ -1133,7 +1254,7 @@
     if (capabilityName) {
       header.append(element('p', 'Linked capability · ' + capabilityName));
     }
-    header.append(evaluationView(state));
+    header.append(evaluationView(state), relatedModelLinks());
     if (state.diagram) {
       const confirmed = state.confirmedRevision === state.revision;
       header.append(element('p', (confirmed ? 'Confirmed' : 'Draft') + ' · Revision ' + state.revision));
@@ -1241,6 +1362,11 @@
         typeof state.evaluation.inaction !== 'string' || typeof state.evaluation.value !== 'string')) {
       throw new Error('The saved impact and value statements are invalid.');
     }
+    if (state.informationModel !== undefined && (!Array.isArray(state.informationModel?.entities) ||
+        !state.informationModel.entities.every(item => Array.isArray(item?.attributes)) ||
+        !Array.isArray(state.informationModel.relationships) || !Array.isArray(state.informationModel.openQuestions))) {
+      throw new Error('The saved information model is invalid.');
+    }
     if (state.mockupStyleReference !== undefined && (
         typeof state.mockupStyleReference?.name !== 'string' ||
         typeof state.mockupStyleReference?.dataUrl !== 'string' ||
@@ -1267,12 +1393,13 @@
 
   function selectProblem(id) {
     const items = problemItems();
-    if (requesting || (!showUseCaseDiagram && !showMockups && selectedProblem()?.id === id) || !items.some(item => item.id === id)) return;
+    if (requesting || (!showUseCaseDiagram && relatedView === 'workflow' && selectedProblem()?.id === id) || !items.some(item => item.id === id)) return;
     inputDrafts.set(draftKey(), promptField.value);
     const namedItems = items.map(item => item.id === id ? { ...item, useCaseName: useCaseName(item) } : item);
     if (!saveItems(namedItems, id)) { renderItems(true); return; }
     showUseCaseDiagram = false;
-    showMockups = false;
+    relatedView = 'workflow';
+    informationStatus = '';
     promptField.value = inputDrafts.get(draftKey()) ?? '';
     banner.textContent = '';
     triageOpen = !!problemState().triage && !currentExpansion(problemState());
@@ -1321,7 +1448,8 @@
       })) return;
       if (activeArea) inputDrafts.set(draftKey(), promptField.value);
       activeArea = button.dataset.area;
-      showMockups = false;
+      relatedView = 'workflow';
+      informationStatus = '';
       showUseCaseDiagram = activeArea === 'problem';
       useCaseCapabilityId = null;
       promptField.value = inputDrafts.get(draftKey()) ?? '';
@@ -1336,7 +1464,7 @@
     openCapabilityUseCases,
     capabilitySelected: () => activeArea === 'capability',
     assignmentContext: () => activeArea === 'capability' && !!problemState().capabilityAssignment,
-    problemSelected: () => activeArea === 'problem' && !showUseCaseDiagram
+    problemSelected: () => activeArea === 'problem' && !showUseCaseDiagram && relatedView === 'workflow'
   };
   resetProject();
   renderDiagnostic();
