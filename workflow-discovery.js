@@ -380,7 +380,7 @@
     row.dataset.status = model ? 'done' : 'next';
     const mark = element('span', model ? '✓' : '●', 'workflow-task-mark');
     mark.setAttribute('aria-hidden', 'true');
-    row.append(mark, taskAction(model ? 'Rebuild information model' : 'Build information model',
+    row.append(mark, taskAction('Build model',
       () => buildInformationModel(state)), element('span', model ? '' : 'Next', 'workflow-task-next'));
     if (requesting) row.append(element('span', 'Building information model…', 'triage-progress workflow-task-progress'));
     const tasks = [row];
@@ -390,7 +390,7 @@
       update.dataset.status = done ? 'done' : 'next';
       const mark = element('span', done ? '✓' : '●', 'workflow-task-mark');
       mark.setAttribute('aria-hidden', 'true');
-      update.append(mark, taskAction('Update information model', () => {
+      update.append(mark, taskAction('Update model', () => {
         const latest = problemState();
         if (latest.informationAnswers?.some(item => !item.applied)) {
           buildInformationModel(latest, true);
@@ -437,7 +437,7 @@
     const section = element('section');
     section.id = 'information-questions';
     section.append(element('h3', 'Open information questions'),
-      element('p', 'Answer the questions you can, then select Update information model in the task list.'));
+      element('p', 'Answer the questions you can, then select Update model in the task list.'));
     const itemId = selectedProblem()?.id;
     for (const question of model.openQuestions) {
       const key = decisionKey(question);
