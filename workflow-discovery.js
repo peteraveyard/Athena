@@ -144,6 +144,7 @@
       ['Draft the Blue-Sky workflow', !!state.diagram],
       ['Resolve open workflow questions', !!state.diagram && !questionCount],
       ['Confirm the Blue-Sky workflow', confirmed],
+      ['Assign to a capability', !!state.capabilityAssignment?.confirmed],
       ['Scenario Triage', triageComplete(state)],
       ['Verify the expanded workflow and business rules', false],
       ['Wireframe walkthrough (optional)', false],
@@ -173,7 +174,9 @@
           target.scrollIntoView({ block: 'center' });
           target.focus();
         });
-      } else if (index === 4 && (state.triage || canStartTriage(state))) {
+      } else if (index === 4 && (state.capabilityAssignment || workflowReady(state))) {
+        action = taskAction('Assign to a capability', () => startCapabilityAssignment(state));
+      } else if (index === 5 && (state.triage || canStartTriage(state))) {
         action = taskAction(state.triage ? 'Continue Scenario Triage' : 'Start Scenario Triage',
           () => openTriage(state));
       }
@@ -201,8 +204,111 @@
     return button;
   }
 
-  function canStartTriage(state) {
+  function workflowReady(state) {
     return !!state.diagram && state.confirmedRevision === state.revision && !state.diagram.openDecisions.length;
+  }
+
+  function canStartTriage(state) {
+    return workflowReady(state) && !!state.capabilityAssignment?.confirmed;
+  }
+
+  function assignedCapability(state) {
+    return window.athenaProjects?.rootCanvasCapabilities().find(item => item.id === state.capabilityAssignment?.id &&
+      state.capabilityAssignment?.id);
+  }
+
+  function enterCapability(capability) {
+    inputDrafts.set(draftKey(), promptField.value);
+    activeArea = 'capability';
+    promptField.value = inputDrafts.get(draftKey()) ?? '';
+    banner.textContent = '';
+    renderDiagnostic();
+    window.athenaCanvas?.focusCapability(capability.id);
+  }
+
+  async function startCapabilityAssignment(state) {
+    if (requesting || problemState() !== state) return;
+    const existing = assignedCapability(state);
+    if (existing) { enterCapability(existing); return; }
+    if (!workflowReady(state)) return;
+    if (!accessField.value) {
+      banner.textContent = 'Open Project and enter your AI access code to suggest a capability.';
+      return;
+    }
+    requesting = true;
+    byId('diagnostic-send').disabled = true;
+    banner.textContent = 'Athena is suggesting a capability…';
+    render();
+    let created;
+    try {
+      const response = await fetch('/api/diagnostic', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Athena-Access-Code': accessField.value },
+        body: JSON.stringify({ phase: 'capability-assignment', message: 'Suggest a capability name.',
+          context: { diagram: state.diagram, evaluation: state.evaluation, brief: state.brief,
+            revision: state.revision, confirmedRevision: state.confirmedRevision } })
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Athena could not suggest a capability.');
+      const name = typeof result.name === 'string' ? result.name.trim() : '';
+      if (!/\S+\s+\S/.test(name) || name.length > 90) throw new Error('Athena returned an invalid capability name. Try again.');
+      const capability = { id: crypto.randomUUID(), name, description: '' };
+      const selected = selectedProblem();
+      const items = problemItems().map(item => item.id === selected.id
+        ? { ...item, state: { ...state, capabilityAssignment: { id: capability.id, confirmed: false } } } : item);
+      const { problemSituation, ...rest } = diagnosticState;
+      const next = { ...rest, problemSituations: items, activeProblemId: selected.id };
+      window.athenaProjects.saveCapabilityAssignment(next, capability);
+      diagnosticState = next;
+      created = capability;
+    } catch (error) {
+      banner.textContent = error.message;
+    } finally {
+      requesting = false;
+      byId('diagnostic-send').disabled = false;
+      if (created) enterCapability(created);
+      else render();
+    }
+  }
+
+  function renderCapabilityTasks() {
+    const state = problemState();
+    const assignment = state.capabilityAssignment;
+    const capability = assignedCapability(state);
+    const tasks = [];
+    if (capability) {
+      tasks.push(['Confirm capability assignment', assignment.confirmed, () => {
+        const current = problemState();
+        const item = assignedCapability(current);
+        if (!item?.name.trim()) {
+          banner.textContent = 'Enter a capability name before confirming.';
+          if (item) window.athenaCanvas?.focusCapability(item.id);
+          return;
+        }
+        if (saveProblem({ ...current, capabilityAssignment: { id: item.id, confirmed: true } })) {
+          banner.textContent = 'Capability assignment confirmed.';
+          renderDiagnostic();
+        }
+      }]);
+    }
+    tasks.push(['Root Definition', diagnosticState.rootApproved, () => promptField.focus()],
+      ['Approve capability model', !!diagnosticState.approved, diagnosticState.draft
+        ? () => modelForm.scrollIntoView({ block: 'start' }) : null]);
+    const next = tasks.findIndex(([, done]) => !done);
+    byId('workflow-task-list').replaceChildren(...tasks.map(([label, done, action], index) => {
+      const row = element('li');
+      row.dataset.status = done ? 'done' : index === next ? 'next' : 'pending';
+      const mark = element('span', done ? '✓' : '●', 'workflow-task-mark');
+      mark.setAttribute('aria-hidden', 'true');
+      const title = !done && action ? taskAction(label, action) : element('span', label);
+      if (!done && action) {
+        title.className = 'workflow-task-label';
+        title.style.cssText = 'border:0;padding:0;background:transparent;color:inherit;font:inherit;text-align:left;text-decoration:underline';
+      }
+      row.setAttribute('aria-label', label + ', ' + (done ? 'completed' : index === next ? 'next task' : 'pending'));
+      row.append(mark, title, element('span', index === next ? 'Next' : '', 'workflow-task-next'));
+      return row;
+    }));
   }
 
   function triageComplete(state) {
@@ -464,8 +570,9 @@
     renderItems(isProblem);
     workspace.hidden = !isProblem;
     intake.hidden = !isProblem || !!state.brief;
-    byId('workflow-tasks').hidden = !isProblem;
+    byId('workflow-tasks').hidden = !isProblem && !isCapability;
     if (isProblem) renderTasks(state);
+    if (isCapability) renderCapabilityTasks();
     capabilityWorkspace.hidden = !isCapability;
     promptForm.hidden = !isProblem && !isCapability;
     pendingArea.hidden = !isPending;
@@ -595,6 +702,10 @@
       throw new Error('The saved workflow conversation is invalid.');
     }
     if (state.diagram !== null) validateDiagram(state.diagram);
+    if (state.capabilityAssignment !== undefined && (!state.capabilityAssignment ||
+        typeof state.capabilityAssignment.id !== 'string' || typeof state.capabilityAssignment.confirmed !== 'boolean')) {
+      throw new Error('The saved capability assignment is invalid.');
+    }
     if (state.evaluation !== undefined && (!state.evaluation ||
         typeof state.evaluation.inaction !== 'string' || typeof state.evaluation.value !== 'string')) {
       throw new Error('The saved impact and value statements are invalid.');
@@ -678,6 +789,7 @@
   window.athenaWorkflow = {
     render, send, validateSaved, validateItems, resetProject, updateNavigation,
     capabilitySelected: () => activeArea === 'capability',
+    assignmentContext: () => activeArea === 'capability' && !!problemState().capabilityAssignment,
     problemSelected: () => activeArea === 'problem'
   };
   resetProject();

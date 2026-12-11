@@ -40,6 +40,10 @@ Keep inferred paths provisional. Describe the expected outcome or what is unclea
 For material ambiguity, scope, ownership or risk, provide one focused question for the PO; otherwise leave question empty.
 Use any saved evaluation to identify paths that threaten the stated value or cause the impact of inaction. Do not change the confirmed workflow or make scope decisions.`;
 
+const capabilityAssignmentInstructions = `Suggest one business capability that owns the confirmed workflow.
+Use an action verb followed by a noun phrase. For example, Redeem Discount Vouchers.
+Use the workflow, impact of inaction and expected value. Return a concise title without explanation or punctuation.`;
+
 const string = { type: 'string' };
 function object(properties) {
   return { type: 'object', properties, required: Object.keys(properties), additionalProperties: false };
@@ -147,20 +151,21 @@ export async function onRequestPost({ request, env }) {
   }
 
   const { phase, context, message } = input ?? {};
-  if (!['root', 'baseline', 'guardrails', 'capabilities', 'workflow', 'triage'].includes(phase) || !context || typeof context !== 'object' ||
+  if (!['root', 'baseline', 'guardrails', 'capabilities', 'workflow', 'triage', 'capability-assignment'].includes(phase) || !context || typeof context !== 'object' ||
       typeof message !== 'string' || !message.trim() || message.length > 4000 ||
       (!['root', 'workflow', 'triage'].includes(phase) && !context.approvedRoot?.definition?.trim?.()) ||
       (phase === 'capabilities' && (!context.baseline || !context.guardrails))) {
     return json({ error: 'Enter a message and approve the Root Definition before requesting capabilities.' }, 400);
   }
 
-  if (phase === 'triage' && (!Number.isInteger(context.revision) || context.revision < 1 ||
+  if (['triage', 'capability-assignment'].includes(phase) && (!Number.isInteger(context.revision) || context.revision < 1 ||
       context.confirmedRevision !== context.revision || !normalizeWorkflow(context.diagram) ||
       !Array.isArray(context.diagram.openDecisions) || context.diagram.openDecisions.length)) {
-    return json({ error: 'Confirm the current workflow and resolve its open questions before starting Scenario Triage.' }, 400);
+    return json({ error: 'Confirm the current workflow and resolve its open questions before continuing.' }, 400);
   }
 
-  const schema = object(phase === 'triage' ? { scenarios: { type: 'array', items: scenario } }
+  const schema = object(phase === 'capability-assignment' ? { name: string }
+    : phase === 'triage' ? { scenarios: { type: 'array', items: scenario } }
     : phase === 'workflow' ? { reply: string, workflow: nullable(workflow),
       decisionUpdates: { type: 'array', items: decisionUpdate } }
     : phase === 'root'
@@ -176,7 +181,7 @@ export async function onRequestPost({ request, env }) {
       body: JSON.stringify({
         model: 'gpt-4.1-mini',
         store: false,
-        instructions: phase === 'triage' ? triageInstructions : phase === 'workflow' ? workflowInstructions : diagnostic + '\nCurrent phase: ' + phase,
+        instructions: phase === 'capability-assignment' ? capabilityAssignmentInstructions : phase === 'triage' ? triageInstructions : phase === 'workflow' ? workflowInstructions : diagnostic + '\nCurrent phase: ' + phase,
         input: JSON.stringify(repair ? { context, message, repair } : { context, message }),
         max_output_tokens: phase === 'triage' ? 4800 : 2200,
         text: { format: { type: 'json_schema', name: 'athena_diagnostic', strict: true, schema } }

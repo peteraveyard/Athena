@@ -157,7 +157,9 @@
 
     document.getElementById('view-original-model').hidden = true;
     document.getElementById('view-diagnostic-model').hidden = true;
-    rootText.textContent = definition || (diagnosticState.root
+    const blankRoot = !definition && window.athenaWorkflow?.assignmentContext();
+    root.querySelector('h2').hidden = !!blankRoot;
+    rootText.textContent = blankRoot ? '' : definition || (diagnosticState.root
       ? 'Approve the draft to place it here.'
       : 'Define the project’s purpose in Ask Athena.');
     items = window.athenaProjects.rootCanvasCapabilities().map(positioned);
@@ -195,6 +197,12 @@
   const resize = new ResizeObserver(draw);
   resize.observe(canvas);
   resize.observe(root);
-  window.athenaCanvas = { render };
+  window.athenaCanvas = {
+    render,
+    focusCapability(id) {
+      const index = items.findIndex(item => item.id === id);
+      elements[index]?.input.focus();
+    }
+  };
   render();
 })();

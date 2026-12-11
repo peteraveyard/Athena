@@ -234,6 +234,9 @@ window.athenaProjects = {
       !activeProject().diagnostic.approved;
     saveProject(reusedBaseline ? { diagnostic, manualCapabilities: [] } : { diagnostic });
   },
+  saveCapabilityAssignment(diagnostic, capability) {
+    saveProject({ diagnostic, manualCapabilities: [...(activeProject().manualCapabilities ?? []), capability] });
+  },
   useApprovedCanvas() { showingManualModel = false; },
   hasProjectCanvas() {
     const project = activeProject();
