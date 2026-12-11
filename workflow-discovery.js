@@ -358,7 +358,7 @@
     section?.focus();
   }
 
-  async function openExpansion(state) {
+  async function openExpansion(state, refresh = false) {
     if (requesting || problemState() !== state) return;
     if (!canStartTriage(state)) {
       banner.textContent = 'Confirm the Blue-Sky workflow and link a capability first.';
@@ -371,7 +371,7 @@
     }
 
     const existing = currentExpansion(state);
-    if (existing) {
+    if (existing && !refresh && !existing.decisionsPending) {
       if (!existing.verified && triageComplete(state) && !existing.workflow.openDecisions.length &&
           saveProblem({ ...state, expansion: { ...existing, verified: true } })) render();
       showExpansion();
@@ -397,7 +397,9 @@
         headers: { 'Content-Type': 'application/json', 'X-Athena-Access-Code': accessField.value },
         body: JSON.stringify({ phase: 'expanded-workflow', message: 'Draft the expanded workflow and business rules.',
           context: { diagram: state.diagram, revision: state.revision, confirmedRevision: state.confirmedRevision,
-            brief: state.brief, evaluation: state.evaluation, scenarios } })
+            brief: state.brief, evaluation: state.evaluation, scenarios,
+            openDecisions: existing?.workflow.openDecisions ?? [],
+            decisionAnswers: existing?.decisionAnswers ?? [] } })
       });
       const result = await response.json().catch(() => null);
       if (!response.ok || !result?.workflow) {
@@ -405,7 +407,7 @@
       }
       const pending = firstUnansweredScenario(state.triage);
       const triage = { ...state.triage, confirmed: !pending };
-      const expansion = { ...result, source: JSON.stringify(triage),
+      const expansion = { ...result, decisionAnswers: existing?.decisionAnswers ?? [], source: JSON.stringify(triage),
         verified: !pending && !result.workflow.openDecisions.length };
       if (!saveProblem({ ...state, triage, expansion })) throw new Error('Athena could not save the updated diagram in this browser.');
       triageOpen = false;
@@ -444,14 +446,70 @@
       group.append(list);
       detail.append(group);
     }
-    const unanswered = state.triage.scenarios.filter(item =>
-      item.disposition === 'retained' && item.question && !item.answer?.trim());
-    if (unanswered.length) {
-      detail.append(notes('Scenario decisions still needed', unanswered.map(item => item.id + ' · ' + item.question)));
-    }
-    if (expansion.workflow.openDecisions.length) detail.append(notes('Open decisions', expansion.workflow.openDecisions));
+    const decisions = expansionDecisions(state, expansion);
+    if (decisions) detail.append(decisions);
     section.append(detail);
     return section;
+  }
+
+  function expansionDecisions(state, expansion) {
+    const normalize = value => value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    const questions = new Map();
+    for (const item of state.triage.scenarios) {
+      if (item.disposition !== 'retained' || !item.question) continue;
+      const key = normalize(item.question);
+      const entry = questions.get(key) ?? { question: item.question, scenarios: [] };
+      entry.scenarios.push(item);
+      questions.set(key, entry);
+    }
+    for (const question of expansion.workflow.openDecisions) {
+      const key = normalize(question);
+      if (!questions.has(key)) questions.set(key, { question, scenarios: [] });
+    }
+    const saved = new Map((expansion.decisionAnswers ?? []).map(item => [normalize(item.question), item]));
+    const awaiting = [...questions.entries()].filter(([key, entry]) =>
+      !entry.scenarios.length || entry.scenarios.some(item => !item.answer?.trim()) ||
+      expansion.workflow.openDecisions.some(question => normalize(question) === key));
+    if (!awaiting.length) return null;
+    const form = element('form', '', 'expansion-decisions');
+    form.append(element('h3', 'Resolve decisions'));
+    const inputs = awaiting.map(([key, entry]) => {
+      const ids = entry.scenarios.map(item => item.id).join(', ');
+      const previous = saved.get(key)?.answer ?? entry.scenarios.find(item => item.answer?.trim())?.answer ?? '';
+      const { wrapper, input } = field((ids ? ids + ' · ' : '') + entry.question, previous, true, 1200);
+      input.readOnly = requesting;
+      form.append(wrapper);
+      return { key, entry, input };
+    });
+    const submit = element('button', 'Save answers and update diagram', 'primary');
+    submit.type = 'submit';
+    submit.disabled = requesting;
+    const message = element('p', expandingWorkflow ? 'Athena is updating the diagram and business rules…' : expansionStatus);
+    message.setAttribute('role', 'status');
+    form.append(submit, message);
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      if (requesting || problemState() !== state) return;
+      const answers = new Map();
+      for (const { key, entry, input } of inputs) {
+        const answer = input.value.trim();
+        if (!answer) continue;
+        saved.set(key, { question: entry.question, answer });
+        for (const item of entry.scenarios) answers.set(item.id, answer);
+      }
+      if (!saved.size) {
+        message.textContent = 'Enter an answer to update the diagram.';
+        inputs[0].input.focus();
+        return;
+      }
+      const triage = { ...state.triage, scenarios: state.triage.scenarios.map(item =>
+        answers.has(item.id) ? { ...item, answer: answers.get(item.id) } : item) };
+      const next = { ...state, triage, expansion: { ...expansion, source: JSON.stringify(triage),
+        decisionAnswers: [...saved.values()], decisionsPending: true, verified: false } };
+      if (saveProblem(next)) openExpansion(next, true);
+      else message.textContent = 'Athena could not save your answers. Try again.';
+    });
+    return form;
   }
 
   function saveTriage(triage) {

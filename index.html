@@ -143,6 +143,9 @@ body:has(.project-items:not([hidden])) .shell{min-height:calc(100vh - 162px)}
 #workflow-expansion details summary{cursor:pointer;font-weight:600}
 .workspace-sidebar .workflow-evaluation{background:#263552;color:#fff;margin:10px 0;border-color:#ac90ff}
 .workspace-sidebar .workflow-actions{padding:8px 0}
+.expansion-decisions{margin-top:18px}
+.expansion-decisions textarea{max-width:52rem}
+.expansion-decisions [role=status]{margin-top:8px}
 </style>
 </head>
 <body>
@@ -401,6 +404,6 @@ render();
 <script src="diagnostic-ui.js?v=project-areas"></script>
 <script src="project-storage.js?v=linked-capability"></script>
 <script src="capability-canvas.js?v=linked-capability"></script>
-<script src="workflow-discovery.js?v=scenario-canvas"></script>
+<script src="workflow-discovery.js?v=inline-decisions"></script>
 </body>
 </html>
