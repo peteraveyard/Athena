@@ -139,54 +139,50 @@
   function renderTasks(state) {
     const questionCount = state.diagram?.openDecisions.length ?? 0;
     const confirmed = !!state.diagram && state.confirmedRevision === state.revision;
+    const guide = message => () => { banner.textContent = message; };
+    const focusWorkflow = () => {
+      const target = byId('confirm-workflow') ?? byId('workflow-title');
+      target.scrollIntoView({ block: 'center' });
+      target.focus();
+    };
+    const ask = message => () => {
+      banner.textContent = message;
+      promptField.focus();
+    };
+    const later = guide(triageComplete(state)
+      ? 'This step is not yet available in Athena.'
+      : 'Complete Scenario Triage before moving on to this step.');
     const tasks = [
-      ['Describe the problem situation', !!state.brief],
-      ['Draft the Blue-Sky workflow', !!state.diagram],
-      ['Resolve open workflow questions', !!state.diagram && !questionCount],
-      ['Confirm the Blue-Sky workflow', confirmed],
-      ['Assign to a capability', !!state.capabilityAssignment?.confirmed],
-      ['Scenario Triage', triageComplete(state)],
-      ['Verify the expanded workflow and business rules', false],
-      ['Wireframe walkthrough (optional)', false],
-      ['Review and approve acceptance tests', false],
-      ['Review and confirm the Impact Assessment', false],
-      ['Prepare the handover', false]
+      ['Describe the problem situation', !!state.brief, ask(state.brief ? '' : question)],
+      ['Draft the Blue-Sky workflow', !!state.diagram, state.diagram ? focusWorkflow
+        : ask('Describe the workflow in Ask Athena to draft it.')],
+      ['Resolve open workflow questions', !!state.diagram && !questionCount,
+        questionCount ? ask(state.diagram.openDecisions[0])
+          : guide(state.diagram ? 'All workflow questions are resolved.' : 'Draft the Blue-Sky workflow first.')],
+      ['Confirm the Blue-Sky workflow', confirmed, state.diagram ? focusWorkflow : guide('Draft the Blue-Sky workflow first.')],
+      ['Assign to a capability', !!assignedCapability(state),
+        assignedCapability(state) || workflowReady(state) ? () => startCapabilityAssignment(state)
+          : guide('Resolve open questions and confirm the Blue-Sky workflow first.')],
+      ['Scenario Triage', triageComplete(state), state.triage || canStartTriage(state)
+        ? () => openTriage(state)
+        : guide(workflowReady(state) ? 'Assign this problem situation to a capability first.'
+          : 'Resolve open questions and confirm the Blue-Sky workflow first.')],
+      ['Verify the expanded workflow and business rules', false, later],
+      ['Wireframe walkthrough (optional)', false, later],
+      ['Review and approve acceptance tests', false, later],
+      ['Review and confirm the Impact Assessment', false, later],
+      ['Prepare the handover', false, later]
     ];
     const next = tasks.findIndex(([, done]) => !done);
     const list = byId('workflow-task-list');
-    list.replaceChildren(...tasks.map(([label, done], index) => {
+    list.replaceChildren(...tasks.map(([label, done, handler], index) => {
       const item = element('li');
       item.dataset.status = done ? 'done' : index === next ? 'next' : 'pending';
       const mark = element('span', done ? '✓' : '●', 'workflow-task-mark');
       mark.setAttribute('aria-hidden', 'true');
-      const title = element('span', label);
       const status = element('span', index === next ? 'Next' : '', 'workflow-task-next');
       item.setAttribute('aria-label', label + ', ' + (done ? 'completed' : index === next ? 'next task' : 'pending'));
-      let action;
-      if (index === 2 && questionCount) {
-        action = taskAction('Answer next question', () => {
-          banner.textContent = state.diagram.openDecisions[0];
-          promptField.focus();
-        });
-      } else if (index === 3 && state.diagram) {
-        action = taskAction('Review workflow', () => {
-          const target = byId('confirm-workflow') ?? byId('workflow-title');
-          target.scrollIntoView({ block: 'center' });
-          target.focus();
-        });
-      } else if (index === 4 && (state.capabilityAssignment || workflowReady(state))) {
-        action = taskAction('Assign to a capability', () => startCapabilityAssignment(state));
-      } else if (index === 5 && (state.triage || canStartTriage(state))) {
-        action = taskAction(state.triage ? 'Continue Scenario Triage' : 'Start Scenario Triage',
-          () => openTriage(state));
-      }
-      if (action) {
-        action.title = action.textContent;
-        action.textContent = label;
-        action.className = 'workflow-task-label';
-        action.style.cssText = 'border:0;padding:0;background:transparent;color:inherit;font:inherit;text-align:left;min-width:0;white-space:normal;text-decoration:underline;text-underline-offset:2px';
-      }
-      item.append(mark, action ?? title, status);
+      item.append(mark, taskAction(label, handler), status);
       if (index === 2 && questionCount) {
         for (const question of state.diagram.openDecisions) {
           item.append(element('p', question, 'workflow-task-question'));
@@ -197,7 +193,7 @@
   }
 
   function taskAction(label, handler) {
-    const button = element('button', label, 'workflow-task-action');
+    const button = element('button', label, 'workflow-task-label');
     button.type = 'button';
     button.disabled = requesting;
     button.addEventListener('click', handler);
@@ -209,7 +205,7 @@
   }
 
   function canStartTriage(state) {
-    return workflowReady(state) && !!state.capabilityAssignment?.confirmed;
+    return workflowReady(state) && !!assignedCapability(state);
   }
 
   function assignedCapability(state) {
@@ -255,7 +251,7 @@
       const capability = { id: crypto.randomUUID(), name, description: '' };
       const selected = selectedProblem();
       const items = problemItems().map(item => item.id === selected.id
-        ? { ...item, state: { ...state, capabilityAssignment: { id: capability.id, confirmed: false } } } : item);
+        ? { ...item, state: { ...state, capabilityAssignment: { id: capability.id, confirmed: true } } } : item);
       const { problemSituation, ...rest } = diagnosticState;
       const next = { ...rest, problemSituations: items, activeProblemId: selected.id };
       window.athenaProjects.saveCapabilityAssignment(next, capability);
@@ -293,39 +289,24 @@
   }
 
   function renderCapabilityTasks() {
-    const state = problemState();
-    const assignment = state.capabilityAssignment;
-    const capability = assignedCapability(state);
-    const tasks = [];
-    if (capability) {
-      tasks.push(['Confirm capability assignment', assignment.confirmed, () => {
-        const current = problemState();
-        const item = assignedCapability(current);
-        if (!item?.name.trim()) {
-          banner.textContent = 'Enter a capability name before confirming.';
-          if (item) window.athenaCanvas?.focusCapability(item.id);
-          return;
-        }
-        if (saveProblem({ ...current, capabilityAssignment: { id: item.id, confirmed: true } })) {
-          banner.textContent = 'Capability assignment confirmed.';
-          renderDiagnostic();
-        }
-      }]);
-    }
-    tasks.push(['Root Definition', diagnosticState.rootApproved, () => promptField.focus()],
-      ['Approve capability model', !!diagnosticState.approved, diagnosticState.draft
-        ? () => modelForm.scrollIntoView({ block: 'start' }) : null]);
+    const tasks = [
+      ['Root Definition', diagnosticState.rootApproved, () => {
+        if (diagnosticState.rootApproved) byId('root-canvas').scrollIntoView({ block: 'center' });
+        else promptField.focus();
+      }],
+      ['Approve capability model', !!diagnosticState.approved, () => {
+        if (diagnosticState.approved) byId('capability-workspace').scrollIntoView({ block: 'start' });
+        else if (!modelForm.hidden) modelForm.scrollIntoView({ block: 'start' });
+        else banner.textContent = 'Draft the capability model before approving it.';
+      }]
+    ];
     const next = tasks.findIndex(([, done]) => !done);
     byId('workflow-task-list').replaceChildren(...tasks.map(([label, done, action], index) => {
       const row = element('li');
       row.dataset.status = done ? 'done' : index === next ? 'next' : 'pending';
       const mark = element('span', done ? '✓' : '●', 'workflow-task-mark');
       mark.setAttribute('aria-hidden', 'true');
-      const title = !done && action ? taskAction(label, action) : element('span', label);
-      if (!done && action) {
-        title.className = 'workflow-task-label';
-        title.style.cssText = 'border:0;padding:0;background:transparent;color:inherit;font:inherit;text-align:left;text-decoration:underline';
-      }
+      const title = taskAction(label, action);
       row.setAttribute('aria-label', label + ', ' + (done ? 'completed' : index === next ? 'next task' : 'pending'));
       row.append(mark, title, element('span', index === next ? 'Next' : '', 'workflow-task-next'));
       return row;
