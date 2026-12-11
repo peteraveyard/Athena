@@ -56,15 +56,15 @@
     itemRow.hidden = !isProblem;
     if (!isProblem) return;
     const items = problemItems();
-    const empty = element('option', 'No problem situations yet');
-    empty.value = '';
-    picker.replaceChildren(...(items.length ? items.map(item => {
-      const option = element('option', item.name);
-      option.value = item.id;
-      return option;
-    }) : [empty]));
-    picker.value = selectedProblem()?.id ?? '';
-    picker.disabled = requesting || !items.length;
+    const selected = selectedProblem()?.id;
+    picker.replaceChildren(...items.map(item => {
+      const link = element('button', item.name);
+      link.type = 'button';
+      link.disabled = requesting;
+      if (item.id === selected) link.setAttribute('aria-current', 'true');
+      link.addEventListener('click', () => selectProblem(item.id));
+      return link;
+    }));
     byId('new-problem').disabled = requesting;
   }
 
@@ -572,17 +572,17 @@
     for (const item of items) validateSaved(item.state);
   }
 
-  picker.addEventListener('change', () => {
-    const id = picker.value;
+  function selectProblem(id) {
     const items = problemItems();
-    if (requesting || !items.some(item => item.id === id)) return;
+    if (requesting || selectedProblem()?.id === id || !items.some(item => item.id === id)) return;
     inputDrafts.set(draftKey(), promptField.value);
     if (!saveItems(items, id)) { renderItems(true); return; }
     promptField.value = inputDrafts.get(draftKey()) ?? '';
     banner.textContent = '';
     triageOpen = !!problemState().triage;
     render();
-  });
+    picker.querySelector('[aria-current="true"]')?.focus();
+  }
 
   byId('new-problem').addEventListener('click', () => {
     if (requesting) return;
