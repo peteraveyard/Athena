@@ -357,7 +357,19 @@
     const upload = taskAction('Upload style guide', () => file.click());
     upload.title = reference ? 'Replace the style reference' : 'Choose a screenshot as a style reference';
     task.append(mark, upload, element('span', reference ? '' : 'Next', 'workflow-task-next'));
-    byId('workflow-task-list').replaceChildren(task);
+    const scope = element('details', '', 'mockup-scope');
+    const scopeHeading = element('summary', 'Mockup scope');
+    scope.append(scopeHeading);
+    const build = element('li');
+    build.dataset.status = reference ? 'next' : 'pending';
+    const buildMark = element('span', '●', 'workflow-task-mark');
+    buildMark.setAttribute('aria-hidden', 'true');
+    build.append(buildMark, taskAction('Build mockup', () => {
+      scope.open = true;
+      scopeHeading.scrollIntoView({ block: 'nearest' });
+      scopeHeading.focus();
+    }), element('span', reference ? 'Next' : '', 'workflow-task-next'));
+    byId('workflow-task-list').replaceChildren(task, build);
     byId('workflow-edit-controls').append(taskAction('Back to workflow', () => selectProblem(selectedProblem().id)), file);
 
     const title = element('h2', 'Mockups');
@@ -374,6 +386,20 @@
     } else {
       pendingArea.append(element('p', 'Upload a screenshot of the screen you’re changing or an existing screen whose style you want to follow.'));
     }
+    const isVoucherUseCase = useCaseName(selectedProblem()) === 'Redeem Voucher';
+    if (isVoucherUseCase) {
+      scope.append(element('p', 'Proposed screen: the waiter’s bill or payment screen.'),
+        element('p', 'Start with voucher entry and a valid voucher showing the discount and revised total before payment.'));
+    }
+    const scenarios = state.triage?.scenarios.filter(item => item.disposition === 'retained') ?? [];
+    if (state.triage?.confirmed && scenarios.length) {
+      scope.append(element('h3', 'Approved scenarios to consider'));
+      const list = element('ul');
+      for (const scenario of scenarios) list.append(element('li', scenario.id + ' · ' + scenario.title));
+      scope.append(list);
+    }
+    scope.append(element('p', reference ? 'Style reference: ' + reference.name : 'You can add a style reference from Upload style guide.'));
+    pendingArea.append(scope);
     const message = element('p', styleReferenceMessage, 'mockup-upload-status');
     message.setAttribute('role', 'status');
     pendingArea.append(message);
