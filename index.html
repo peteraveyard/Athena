@@ -260,6 +260,7 @@ header #project-areas button[aria-pressed="true"]{border-color:#a78bec}
 #handover-dialog::backdrop{background:#17223988}
 #handover-dialog .actions,.handover-export-button{margin-top:12px}
 .handover-export-button{margin-left:8px}
+.impact-export-task button{grid-column:2}
 </style>
 </head>
 <body>
@@ -520,7 +521,7 @@ render();
 </form>
 </dialog>
 <dialog id="handover-dialog" aria-labelledby="handover-title">
-<h2 id="handover-title">Export handover</h2>
+<h2 id="handover-title">Export impact assessment</h2>
 <p id="handover-summary"></p>
 <p id="handover-status" role="status"></p>
 <form method="dialog" class="actions">
@@ -531,7 +532,7 @@ render();
 <script src="diagnostic-ui.js?v=project-areas"></script>
 <script src="project-storage.js?v=linked-capability"></script>
 <script src="capability-canvas.js?v=use-case-drilldown"></script>
-<script src="workflow-discovery.js?v=handover-export"></script>
+<script src="workflow-discovery.js?v=impact-export-action"></script>
 <script src="handover.js?v=1"></script>
 </body>
 </html>

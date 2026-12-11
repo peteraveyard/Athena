@@ -246,19 +246,21 @@
         relatedView = 'impact';
         render();
         byId('impact-title')?.focus();
-      }],
-      ['Prepare handover', () => openHandoverDialog(problemState())]
+      }]
     ];
-    byId('mandatory-task-list').replaceChildren(...tasks.map(([label, action], index) => {
+    const rows = tasks.map(([label, action], index) => {
       const row = element('li');
       const done = (index === 0 && approved) || (index === 1 && impactApproved);
-      const next = ready && index === (!approved ? 0 : !impactApproved ? 1 : 2);
+      const next = ready && index === (!approved ? 0 : !impactApproved ? 1 : -1);
       row.dataset.status = done ? 'done' : next ? 'next' : 'pending';
       const mark = element('span', done ? '✓' : '●', 'workflow-task-mark');
       mark.setAttribute('aria-hidden', 'true');
       row.append(mark, taskAction(label, action), element('span', next ? 'Next' : '', 'workflow-task-next'));
       return row;
-    }));
+    });
+    const exportRow = element('li', '', 'impact-export-task');
+    exportRow.append(taskAction('Export impact assessment', () => openHandoverDialog(problemState())));
+    byId('mandatory-task-list').replaceChildren(...rows, exportRow);
   }
 
   function taskAction(label, handler) {
@@ -505,7 +507,7 @@
         message.textContent = 'Athena could not save the impact assessment approval.';
       }
     });
-    const exportButton = taskAction('Export handover', () => openHandoverDialog(problemState()));
+    const exportButton = taskAction('Export impact assessment', () => openHandoverDialog(problemState()));
     exportButton.className = 'handover-export-button';
     pendingArea.append(message, approve, exportButton);
     updateStatus();
