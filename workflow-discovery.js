@@ -74,7 +74,7 @@
   }
 
   function problemStarted() {
-    return problemItems().some(({ state }) => Boolean(state.brief || state.diagram || state.turns?.length));
+    return problemItems().some(({ state }) => Boolean(state.brief || state.diagram || state.evaluation || state.turns?.length));
   }
 
   function updateNavigation() {
@@ -248,7 +248,7 @@
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Athena-Access-Code': accessField.value },
         body: JSON.stringify({ phase: 'triage', message: 'Generate the candidate scenario backlog.',
-          context: { diagram: state.diagram, brief: state.brief, revision: state.revision,
+          context: { diagram: state.diagram, brief: state.brief, evaluation: state.evaluation, revision: state.revision,
             confirmedRevision: state.confirmedRevision, turns: state.turns ?? [] } })
       });
       const result = await response.json();
@@ -415,6 +415,46 @@
     return section;
   }
 
+  function evaluationView(state) {
+    const section = element('section', '', 'workflow-evaluation');
+    section.setAttribute('aria-label', 'Problem situation evaluation');
+    const fields = [
+      ['inaction', 'If we do nothing then…'],
+      ['value', 'The value of this change is that…']
+    ];
+    if (state.evaluation) {
+      const statements = element('dl');
+      for (const [key, label] of fields) {
+        statements.append(element('dt', label), element('dd', state.evaluation[key]));
+      }
+      section.append(statements);
+    }
+    const editor = element('details');
+    editor.append(element('summary', state.evaluation ? 'Edit impact and value' : 'Add impact and value'));
+    const form = element('form');
+    const inputs = fields.map(([key, label]) => {
+      const entry = field(label, state.evaluation?.[key] ?? '', true, 2000);
+      entry.input.required = true;
+      form.append(entry.wrapper);
+      return [key, entry.input];
+    });
+    const submit = element('button', 'Save impact and value', 'primary');
+    submit.type = 'submit';
+    submit.disabled = requesting;
+    form.append(submit);
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      if (requesting || problemState() !== state) return;
+      const evaluation = Object.fromEntries(inputs.map(([key, input]) => [key, input.value.trim()]));
+      const missing = inputs.find(([key]) => !evaluation[key]);
+      if (missing) { missing[1].focus(); return; }
+      if (saveProblem({ ...state, evaluation })) render();
+    });
+    editor.append(form);
+    section.append(editor);
+    return section;
+  }
+
   function render() {
     const state = problemState();
     const isProblem = activeArea === 'problem';
@@ -457,7 +497,7 @@
     const heading = element('h2', state.diagram?.title || 'Workflow Discovery');
     heading.id = 'workflow-title';
     heading.tabIndex = -1;
-    header.append(heading);
+    header.append(heading, evaluationView(state));
     if (state.diagram) {
       const confirmed = state.confirmedRevision === state.revision;
       header.append(element('p', (confirmed ? 'Confirmed' : 'Draft') + ' · Revision ' + state.revision));
@@ -520,7 +560,7 @@
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Athena-Access-Code': accessField.value },
         body: JSON.stringify({ phase: 'workflow', message, context: {
-          brief: state.brief || message, turns: state.turns ?? [], diagram: state.diagram
+          brief: state.brief || message, turns: state.turns ?? [], diagram: state.diagram, evaluation: state.evaluation
         } })
       });
       const result = await response.json();
@@ -555,6 +595,10 @@
       throw new Error('The saved workflow conversation is invalid.');
     }
     if (state.diagram !== null) validateDiagram(state.diagram);
+    if (state.evaluation !== undefined && (!state.evaluation ||
+        typeof state.evaluation.inaction !== 'string' || typeof state.evaluation.value !== 'string')) {
+      throw new Error('The saved impact and value statements are invalid.');
+    }
     if (state.triage !== undefined && (!state.triage || !Number.isInteger(state.triage.workflowRevision) ||
         !Array.isArray(state.triage.scenarios) || !state.triage.scenarios.every(item =>
           typeof item?.id === 'string' && typeof item.title === 'string' && Array.isArray(item.steps) &&

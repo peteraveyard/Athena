@@ -29,6 +29,7 @@ When an answer addresses a prior question, apply it to the steps and branches, r
 For a correction, workflow.openDecisions must contain only genuinely new questions. For a first draft, list all open questions there.
 If a decision is answered or partial, return the full updated workflow even when only the questions change.
 When the PO supplies a correction, return the complete revised diagram with retained scope and updated decisions.
+Use any saved evaluation (impact of inaction and expected value) to guide workflow proposals. Treat both statements as the PO's expectations, not measured results.
 Only the separate Confirm workflow action in the UI can approve a diagram. Stay within high-level discovery.`;
 
 const triageInstructions = `Run Obsidian Scenario Triage from the confirmed workflow revision.
@@ -37,7 +38,7 @@ rejections, exceptions and boundaries where relevant. For a voucher workflow, co
 an already redeemed voucher and payment failure after discounting. Preserve exclusions and rules.
 Keep inferred paths provisional. Describe the expected outcome or what is unclear without inventing policy.
 For material ambiguity, scope, ownership or risk, provide one focused question for the PO; otherwise leave question empty.
-Do not change the confirmed workflow or make scope decisions.`;
+Use any saved evaluation to identify paths that threaten the stated value or cause the impact of inaction. Do not change the confirmed workflow or make scope decisions.`;
 
 const string = { type: 'string' };
 function object(properties) {

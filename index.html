@@ -129,6 +129,12 @@ body:has(.project-items:not([hidden])) .shell{min-height:calc(100vh - 162px)}
 #new-problem-dialog{width:min(420px,calc(100% - 32px));border:1px solid #dce0eb;border-radius:12px;padding:24px;color:#172239}
 #new-problem-dialog::backdrop{background:#17223988}
 #new-problem-error{color:#982c24;margin-bottom:10px}
+.workflow-evaluation{margin:10px 0 14px;padding:12px 14px;border-left:3px solid #6a48ae;background:#f4f0fc}
+.workflow-evaluation dl{margin:0}
+.workflow-evaluation dt{font-weight:700;margin-bottom:3px}
+.workflow-evaluation dd{margin:0 0 10px;white-space:pre-wrap;overflow-wrap:anywhere}
+.workflow-evaluation summary{cursor:pointer}
+.workflow-evaluation form{margin-top:10px}
 </style>
 </head>
 <body>
@@ -386,6 +392,6 @@ render();
 <script src="diagnostic-ui.js?v=project-areas"></script>
 <script src="project-storage.js?v=problem-items"></script>
 <script src="capability-canvas.js"></script>
-<script src="workflow-discovery.js?v=problem-links"></script>
+<script src="workflow-discovery.js?v=impact-and-value"></script>
 </body>
 </html>
