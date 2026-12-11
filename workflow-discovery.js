@@ -377,7 +377,7 @@
         if (titles.has(title)) continue;
         titles.add(title);
         scenarios.push({ ...row, id: 'SC-' + String(scenarios.length + 1).padStart(2, '0'),
-          disposition: 'retained', rationale: '', answer: '' });
+          disposition: 'retained', answer: '' });
       }
       if (!saveTriage({ workflowRevision: state.revision, confirmed: false, scenarios,
         workflowSteps: state.diagram.steps.map(step => step.label) })) triageOpen = false;
@@ -397,7 +397,7 @@
     panel.id = 'workflow-triage';
     panel.tabIndex = -1;
     panel.append(element('h3', 'Scenario Triage'));
-    const triage = state.triage;
+    let triage = state.triage;
     if (!triage) {
       panel.append(element('span', 'Athena is drafting scenarios…', 'triage-progress'));
       return panel;
@@ -409,8 +409,9 @@
       : 'Workflow revision ' + triage.workflowRevision + ' · ' + (triage.confirmed ? 'Backlog confirmed' : 'Draft backlog')));
     for (const scenario of triage.scenarios) {
       const card = element('section', '', 'triage-scenario');
+      const approved = scenario.disposition !== 'excluded';
       card.append(element('h4', scenario.id + ' · ' + scenario.title),
-        element('p', scenario.pathType + ' · ' + (scenario.disposition === 'excluded' ? 'Excluded' : 'Retained')),
+        element('p', scenario.pathType + ' · ' + (approved ? 'Approved' : 'Declined')),
         element('p', scenario.condition), element('p', scenario.outcome),
         element('p', 'Workflow: ' + scenario.steps.map(step => step + '. ' +
           (triage.workflowSteps?.[step - 1] ?? '')).join(' · ')));
@@ -419,9 +420,30 @@
         saveTriage({ ...triage, confirmed: reopen ? false : triage.confirmed,
           scenarios: triage.scenarios.map(item => item.id === scenario.id ? { ...item, ...changes } : item) });
       }
-      if (scenario.disposition === 'excluded') {
-        card.append(element('p', 'Exclusion rationale: ' + scenario.rationale));
-        if (!stale) card.append(taskAction('Retain scenario', () => update({ disposition: 'retained', rationale: '' }, true)));
+      const label = element('label', '', 'triage-approval');
+      const checkbox = element('input');
+      checkbox.type = 'checkbox';
+      checkbox.id = 'approve-scenario-' + scenario.id;
+      checkbox.checked = approved;
+      checkbox.disabled = stale || requesting;
+      label.append(checkbox, element('span', 'Approve scenario'));
+      card.append(label);
+      const amendmentId = 'amend-scenario-' + scenario.id;
+      checkbox.addEventListener('change', () => {
+        update({ disposition: checkbox.checked ? 'retained' : 'excluded' }, true);
+        (byId(checkbox.checked ? checkbox.id : amendmentId) ?? checkbox).focus();
+      });
+      if (!approved) {
+        const amendment = field('Suggested amendment (optional)', scenario.amendment ?? '', true, 1200);
+        amendment.input.id = amendmentId;
+        amendment.input.readOnly = stale || requesting;
+        amendment.input.addEventListener('change', () => {
+          if (requesting || stale || problemState().triage !== triage) return;
+          const next = { ...triage, scenarios: triage.scenarios.map(item => item.id === scenario.id
+            ? { ...item, amendment: amendment.input.value.trim() } : item) };
+          if (saveProblem({ ...problemState(), triage: next })) triage = next;
+        });
+        card.append(amendment.wrapper);
       } else {
         if (scenario.question) {
           card.append(element('p', scenario.question));
@@ -435,17 +457,6 @@
               update({ answer: value });
             }));
           }
-        }
-        if (!stale) {
-          const exclusion = element('details');
-          exclusion.append(element('summary', 'Exclude scenario'));
-          const reason = field('Reason for excluding ' + scenario.id, '', true, 1200);
-          exclusion.append(reason.wrapper, taskAction('Confirm exclusion', () => {
-            const rationale = reason.input.value.trim();
-            if (!rationale) { reason.input.focus(); return; }
-            update({ disposition: 'excluded', rationale, excludedAt: new Date().toISOString() }, true);
-          }));
-          card.append(exclusion);
         }
       }
       panel.append(card);

@@ -136,6 +136,8 @@ body:has(.project-items:not([hidden])) .shell{min-height:calc(100vh - 162px)}
 .triage-progress::before{content:"";flex:none;width:14px;height:14px;border:2px solid #9a6b23;border-right-color:transparent;border-radius:50%;animation:triage-spin .8s linear infinite}
 @keyframes triage-spin{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){.triage-progress::before{animation:none}}
+.triage-approval{display:flex;align-items:center;gap:8px;margin:8px 0}
+.triage-approval input{width:auto;margin:0}
 </style>
 </head>
 <body>
@@ -393,6 +395,6 @@ render();
 <script src="diagnostic-ui.js?v=project-areas"></script>
 <script src="project-storage.js?v=linked-capability"></script>
 <script src="capability-canvas.js?v=linked-capability"></script>
-<script src="workflow-discovery.js?v=triage-progress"></script>
+<script src="workflow-discovery.js?v=scenario-approval"></script>
 </body>
 </html>
