@@ -183,6 +183,9 @@
       const status = element('span', index === next ? 'Next' : '', 'workflow-task-next');
       item.setAttribute('aria-label', label + ', ' + (done ? 'completed' : index === next ? 'next task' : 'pending'));
       item.append(mark, taskAction(label, handler), status);
+      if (label === 'Scenario Triage' && requesting && triageOpen && !state.triage) {
+        item.append(element('span', 'Athena is drafting scenarios…', 'triage-progress workflow-task-progress'));
+      }
       if (index === 2 && questionCount) {
         for (const question of state.diagram.openDecisions) {
           item.append(element('p', question, 'workflow-task-question'));
@@ -350,7 +353,6 @@
     byId('diagnostic-send').disabled = true;
     banner.textContent = '';
     render();
-    showTriagePanel();
     try {
       const response = await fetch('/api/diagnostic', {
         method: 'POST',
@@ -377,8 +379,8 @@
         scenarios.push({ ...row, id: 'SC-' + String(scenarios.length + 1).padStart(2, '0'),
           disposition: 'retained', rationale: '', answer: '' });
       }
-      saveTriage({ workflowRevision: state.revision, confirmed: false, scenarios,
-        workflowSteps: state.diagram.steps.map(step => step.label) });
+      if (!saveTriage({ workflowRevision: state.revision, confirmed: false, scenarios,
+        workflowSteps: state.diagram.steps.map(step => step.label) })) triageOpen = false;
     } catch (error) {
       banner.textContent = error.message;
       triageOpen = false;
@@ -397,7 +399,7 @@
     panel.append(element('h3', 'Scenario Triage'));
     const triage = state.triage;
     if (!triage) {
-      panel.append(element('p', 'Athena is drafting the scenario backlog…'));
+      panel.append(element('span', 'Athena is drafting scenarios…', 'triage-progress'));
       return panel;
     }
     const stale = triage.workflowRevision !== state.revision;
