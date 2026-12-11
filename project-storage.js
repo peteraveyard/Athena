@@ -64,6 +64,7 @@ function validateDocument(value) {
   }
   if (diagnostic.workflow !== undefined) window.athenaWorkflow?.validateSaved(diagnostic.workflow);
   if (diagnostic.problemSituation !== undefined) window.athenaWorkflow?.validateSaved(diagnostic.problemSituation);
+  if (diagnostic.problemSituations !== undefined) window.athenaWorkflow?.validateItems(diagnostic.problemSituations);
   return value;
 }
 
@@ -286,7 +287,7 @@ function saveOnBlur() {
 function isEmptyProject({ diagnostic, manualCapabilities }) {
   return !diagnostic.turns.length && !diagnostic.root &&
     !diagnostic.draft?.length && !diagnostic.approved?.length &&
-    !(diagnostic.problemSituation ?? diagnostic.workflow)?.brief &&
+    !(diagnostic.problemSituation ?? diagnostic.workflow)?.brief && !diagnostic.problemSituations?.length &&
     !manualCapabilities?.length;
 }
 
@@ -430,7 +431,7 @@ saveButton.addEventListener('click', async () => {
       throw new Error('The project file changed or moved. Your browser copy is still saved.');
     }
     if (!project.diagnostic.root?.definition) {
-      saveMessage.textContent = (project.diagnostic.problemSituation ?? project.diagnostic.workflow) ? 'Workflow project saved to ' + handle.name + '.'
+      saveMessage.textContent = (project.diagnostic.problemSituation ?? project.diagnostic.workflow ?? project.diagnostic.problemSituations?.length) ? 'Workflow project saved to ' + handle.name + '.'
         : 'Project saved. Add a Root Definition to save it as a separate file.';
       return;
     }

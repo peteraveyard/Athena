@@ -11,8 +11,61 @@
   let activeArea = null;
   let triageOpen = false;
 
+  const emptyProblem = { brief: '', revision: 0, diagram: null, confirmedRevision: null, turns: [] };
+  const picker = byId('problem-picker');
+  const itemRow = byId('problem-items');
+  const nameDialog = byId('new-problem-dialog');
+  const nameInput = byId('new-problem-name');
+  const nameError = byId('new-problem-error');
+
+  function problemItems(state = diagnosticState) {
+    if (state.problemSituations) return state.problemSituations;
+    const old = state.problemSituation;
+    return old ? [{ id: 'legacy', name: old.diagram?.title || 'Problem situation 1', state: old }] : [];
+  }
+
+  function selectedProblem() {
+    const items = problemItems();
+    return items.find(item => item.id === diagnosticState.activeProblemId) ?? items[0];
+  }
+
   function problemState() {
-    return diagnosticState.problemSituation ?? { brief: '', revision: 0, diagram: null, confirmedRevision: null, turns: [] };
+    return selectedProblem()?.state ?? emptyProblem;
+  }
+
+  function saveItems(items, id, base = diagnosticState) {
+    const { problemSituation, ...rest } = base;
+    return saveDiagnostic({ ...rest, problemSituations: items, activeProblemId: id });
+  }
+
+  function saveProblem(state, base = diagnosticState) {
+    const current = selectedProblem();
+    const items = problemItems(base);
+    if (!current) {
+      const id = crypto.randomUUID();
+      return saveItems([...items, { id, name: state.diagram?.title || 'Problem situation 1', state }], id, base);
+    }
+    return saveItems(items.map(item => item.id === current.id ? { ...item, state } : item), current.id, base);
+  }
+
+  function draftKey(area = activeArea) {
+    return area === 'problem' ? 'problem:' + (selectedProblem()?.id ?? '') : area;
+  }
+
+  function renderItems(isProblem) {
+    itemRow.hidden = !isProblem;
+    if (!isProblem) return;
+    const items = problemItems();
+    const empty = element('option', 'No problem situations yet');
+    empty.value = '';
+    picker.replaceChildren(...(items.length ? items.map(item => {
+      const option = element('option', item.name);
+      option.value = item.id;
+      return option;
+    }) : [empty]));
+    picker.value = selectedProblem()?.id ?? '';
+    picker.disabled = requesting || !items.length;
+    byId('new-problem').disabled = requesting;
   }
 
   function capabilityStarted() {
@@ -21,8 +74,7 @@
   }
 
   function problemStarted() {
-    const state = problemState();
-    return Boolean(state.brief || state.diagram || state.turns?.length);
+    return problemItems().some(({ state }) => Boolean(state.brief || state.diagram || state.turns?.length));
   }
 
   function updateNavigation() {
@@ -38,7 +90,7 @@
   function resetProject() {
     inputDrafts.clear();
     triageOpen = false;
-    activeArea = problemStarted() ? 'problem' : capabilityStarted() ? 'capability' : null;
+    activeArea = problemItems().length ? 'problem' : capabilityStarted() ? 'capability' : null;
   }
 
   function element(tag, content, className) {
@@ -161,7 +213,7 @@
 
   function saveTriage(triage) {
     const state = problemState();
-    if (!saveDiagnostic({ ...diagnosticState, problemSituation: { ...state, triage } })) return false;
+    if (!saveProblem({ ...state, triage })) return false;
     render();
     return true;
   }
@@ -369,6 +421,7 @@
     const isCapability = activeArea === 'capability';
     const isPending = !!activeArea && !isProblem && !isCapability;
     updateNavigation();
+    renderItems(isProblem);
     workspace.hidden = !isProblem;
     intake.hidden = !isProblem || !!state.brief;
     byId('workflow-tasks').hidden = !isProblem;
@@ -425,8 +478,8 @@
         confirm.id = 'confirm-workflow';
         confirm.disabled = requesting;
         confirm.addEventListener('click', () => {
-          if (requesting || diagnosticState.problemSituation !== state) return;
-          if (saveDiagnostic({ ...diagnosticState, problemSituation: { ...state, confirmedRevision: state.revision } })) render();
+          if (requesting || problemState() !== state) return;
+          if (saveProblem({ ...state, confirmedRevision: state.revision })) render();
         });
         actions.append(confirm);
         workspace.append(actions);
@@ -478,7 +531,7 @@
       const problemSituation = { ...state, brief: state.brief || message,
         ...(changed ? { diagram, revision: state.revision + 1, confirmedRevision: null } : {}),
         turns: [...(state.turns ?? []), { speaker: 'You', message }, { speaker: 'Athena', message: result.reply }] };
-      saved = saveDiagnostic({ ...previous, problemSituation });
+      saved = saveProblem(problemSituation, previous);
       if (saved) banner.textContent = '';
     } catch (error) {
       banner.textContent = error.message;
@@ -510,6 +563,57 @@
     }
   }
 
+  function validateItems(items) {
+    if (!Array.isArray(items) || !items.every(item => typeof item?.id === 'string' &&
+        typeof item.name === 'string' && item.name.trim()) ||
+        new Set(items.map(item => item.id)).size !== items.length) {
+      throw new Error('The saved problem situation list is invalid.');
+    }
+    for (const item of items) validateSaved(item.state);
+  }
+
+  picker.addEventListener('change', () => {
+    const id = picker.value;
+    const items = problemItems();
+    if (requesting || !items.some(item => item.id === id)) return;
+    inputDrafts.set(draftKey(), promptField.value);
+    if (!saveItems(items, id)) { renderItems(true); return; }
+    promptField.value = inputDrafts.get(draftKey()) ?? '';
+    banner.textContent = '';
+    triageOpen = !!problemState().triage;
+    render();
+  });
+
+  byId('new-problem').addEventListener('click', () => {
+    if (requesting) return;
+    nameInput.value = '';
+    nameError.textContent = '';
+    nameDialog.showModal();
+    nameInput.focus();
+  });
+  byId('cancel-new-problem').addEventListener('click', () => nameDialog.close());
+  byId('new-problem-form').addEventListener('submit', event => {
+    event.preventDefault();
+    const name = nameInput.value.trim();
+    const items = problemItems();
+    if (!name || items.some(item => item.name.toLowerCase() === name.toLowerCase())) {
+      nameError.textContent = name ? 'A problem situation already has that name.' : 'Enter a name.';
+      return;
+    }
+    inputDrafts.set(draftKey(), promptField.value);
+    const id = crypto.randomUUID();
+    if (!saveItems([...items, { id, name, state: { ...emptyProblem, turns: [] } }], id)) {
+      nameError.textContent = 'Athena could not save the new problem situation.';
+      return;
+    }
+    nameDialog.close();
+    promptField.value = '';
+    banner.textContent = '';
+    triageOpen = false;
+    render();
+    promptField.focus();
+  });
+
   for (const button of areaButtons) {
     button.addEventListener('click', () => {
       if (requesting || !editor.hidden || activeArea === button.dataset.area) return;
@@ -518,9 +622,9 @@
         root: rootForm.hidden ? diagnosticState.root : currentRoot(),
         draft: currentDraft()
       })) return;
-      if (activeArea) inputDrafts.set(activeArea, promptField.value);
+      if (activeArea) inputDrafts.set(draftKey(), promptField.value);
       activeArea = button.dataset.area;
-      promptField.value = inputDrafts.get(activeArea) ?? '';
+      promptField.value = inputDrafts.get(draftKey()) ?? '';
       banner.textContent = '';
       renderDiagnostic();
       if (activeArea === 'capability') renderOverview();
@@ -528,7 +632,7 @@
   }
 
   window.athenaWorkflow = {
-    render, send, validateSaved, resetProject, updateNavigation,
+    render, send, validateSaved, validateItems, resetProject, updateNavigation,
     capabilitySelected: () => activeArea === 'capability',
     problemSelected: () => activeArea === 'problem'
   };

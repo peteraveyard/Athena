@@ -118,11 +118,22 @@ header #save-project-status{min-width:0;overflow-wrap:anywhere;color:#d5ddf0;fon
 #workflow-triage .triage-scenario p{margin-bottom:7px}
 #workflow-triage label{margin:8px 0}
 #workflow-triage .triage-confirm{margin-top:12px}
+.project-items{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:6px 24px;border-bottom:1px solid #d4dcef;background:#f6f8fc}
+.project-items[hidden]{display:none}
+.project-items label{margin:0;font-size:13px}
+.project-items select{font:inherit;max-width:min(380px,100%);padding:5px 8px;border:1px solid #aeb9cd;border-radius:6px;color:#172239;background:white}
+.project-items button{padding:5px 8px;font-size:13px}
+body:has(.project-items:not([hidden])) .shell{min-height:calc(100vh - 162px)}
+@media(min-width:801px){body:has(.project-items:not([hidden])) .workspace-sidebar{height:calc(100dvh - 162px)}}
+#new-problem-dialog{width:min(420px,calc(100% - 32px));border:1px solid #dce0eb;border-radius:12px;padding:24px;color:#172239}
+#new-problem-dialog::backdrop{background:#17223988}
+#new-problem-error{color:#982c24;margin-bottom:10px}
 </style>
 </head>
 <body>
 <header><span class="mark" aria-hidden="true">◆</span><strong>Obsidian Athena</strong><nav aria-label="Main menu"><button id="save-project" type="button">Save</button><button id="open-settings" type="button" aria-haspopup="dialog">Project</button></nav><p id="save-project-status" role="status"></p></header>
-<nav id="project-areas" aria-label="Project areas"><button type="button" data-area="capability" aria-pressed="false">Capability</button><button type="button" data-area="problem" aria-pressed="false">Problem Situation</button><button type="button" data-area="use-case" aria-pressed="false">Use Case</button><button type="button" data-area="workflow" aria-pressed="false">Work Flow</button><button type="button" data-area="information" aria-pressed="false">Information</button><button type="button" data-area="component" aria-pressed="false">Component</button><button type="button" data-area="messaging" aria-pressed="false">Messaging</button></nav>
+<nav id="project-areas" aria-label="Project areas"><button type="button" data-area="capability" aria-pressed="false">Capability</button><button type="button" data-area="problem" aria-pressed="false">Problem Situation</button><button type="button" data-area="use-case" aria-pressed="false">Use Case</button><button type="button" data-area="information" aria-pressed="false">Information</button><button type="button" data-area="component" aria-pressed="false">Component</button><button type="button" data-area="messaging" aria-pressed="false">Messaging</button></nav>
+<div id="problem-items" class="project-items" hidden><label for="problem-picker">Problem situation</label><select id="problem-picker"></select><button id="new-problem" type="button">+ New problem situation</button></div>
 <div class="shell">
 <aside class="workspace-sidebar">
 <section id="diagnostic" aria-labelledby="diagnostic-heading">
@@ -363,9 +374,17 @@ render();
 <button id="folder-save-current" class="primary" value="save">Save current project here</button>
 </form>
 </dialog>
+<dialog id="new-problem-dialog" aria-labelledby="new-problem-heading">
+<form id="new-problem-form">
+<h2 id="new-problem-heading">New problem situation</h2>
+<label>Name<input id="new-problem-name" required maxlength="120"></label>
+<p id="new-problem-error" role="alert"></p>
+<div class="actions"><button type="button" id="cancel-new-problem">Cancel</button><button type="submit" class="primary">Create</button></div>
+</form>
+</dialog>
 <script src="diagnostic-ui.js?v=project-areas"></script>
-<script src="project-storage.js?v=project-areas"></script>
+<script src="project-storage.js?v=problem-items"></script>
 <script src="capability-canvas.js"></script>
-<script src="workflow-discovery.js?v=scenario-triage"></script>
+<script src="workflow-discovery.js?v=problem-items"></script>
 </body>
 </html>
