@@ -412,9 +412,7 @@
       const approved = scenario.disposition !== 'excluded';
       card.append(element('h4', scenario.id + ' · ' + scenario.title),
         element('p', scenario.pathType + ' · ' + (approved ? 'Approved' : 'Declined')),
-        element('p', scenario.condition), element('p', scenario.outcome),
-        element('p', 'Workflow: ' + scenario.steps.map(step => step + '. ' +
-          (triage.workflowSteps?.[step - 1] ?? '')).join(' · ')));
+        element('p', scenario.condition), element('p', scenario.outcome));
       function update(changes, reopen = false) {
         if (requesting || stale || problemState().triage !== triage) return;
         saveTriage({ ...triage, confirmed: reopen ? false : triage.confirmed,
