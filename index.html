@@ -246,6 +246,16 @@ header #project-areas button[aria-pressed="true"]{border-color:#a78bec}
 .workflow-rank{pointer-events:none}
 .workflow-rank .workflow-step,.workflow-rank .workflow-boundary{pointer-events:auto}
 .workflow-sync-progress{margin:0 24px 12px}
+.impact-checklist{display:grid;gap:10px;margin:16px 0}
+.impact-checklist-item{display:grid;grid-template-columns:minmax(115px,210px) minmax(0,1fr);align-items:center;gap:14px;border:1px solid #dce0eb;border-radius:8px;padding:10px}
+.impact-checklist-item h3{margin:0 0 4px}
+.impact-thumbnail{min-height:76px;display:grid;place-items:center;overflow:hidden;background:#f8fafd;border:1px solid #e4e7ee;border-radius:6px;color:#54617a;font-size:12px}
+.impact-thumbnail svg{display:block;width:100%;height:auto}
+.impact-choices{display:flex;flex-wrap:wrap;gap:8px 16px;padding:0;margin:8px 0 0;border:0}
+.impact-choices label{display:flex;align-items:center;gap:6px;margin:0}
+.impact-choices input{width:auto;margin:0}
+.impact-sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+#impact-title ~ button.primary{margin-top:8px}
 </style>
 </head>
 <body>
@@ -508,6 +518,6 @@ render();
 <script src="diagnostic-ui.js?v=project-areas"></script>
 <script src="project-storage.js?v=linked-capability"></script>
 <script src="capability-canvas.js?v=use-case-drilldown"></script>
-<script src="workflow-discovery.js?v=sidebar-workflow-verification"></script>
+<script src="workflow-discovery.js?v=impact-checklist"></script>
 </body>
 </html>

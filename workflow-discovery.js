@@ -225,6 +225,7 @@
     const expansion = currentExpansion(state);
     const ready = !!expansion?.verified;
     const approved = acceptanceCriteriaApproved(state, expansion);
+    const impactApproved = impactAssessmentApproved(state);
     const tasks = [
       ['Review and approve acceptance criteria', () => {
         if (!currentExpansion(state)?.criteria.length) {
@@ -242,7 +243,9 @@
         banner.textContent = '';
       }],
       ['Approve impact assessment', () => {
-        banner.textContent = 'Impact assessment approval is not yet available in Athena.';
+        relatedView = 'impact';
+        render();
+        byId('impact-title')?.focus();
       }],
       ['Prepare handover', () => {
         banner.textContent = 'Handover preparation is not yet available in Athena.';
@@ -250,8 +253,8 @@
     ];
     byId('mandatory-task-list').replaceChildren(...tasks.map(([label, action], index) => {
       const row = element('li');
-      const done = index === 0 && approved;
-      const next = ready && index === (approved ? 1 : 0);
+      const done = (index === 0 && approved) || (index === 1 && impactApproved);
+      const next = ready && index === (!approved ? 0 : !impactApproved ? 1 : 2);
       row.dataset.status = done ? 'done' : next ? 'next' : 'pending';
       const mark = element('span', done ? '✓' : '●', 'workflow-task-mark');
       mark.setAttribute('aria-hidden', 'true');
@@ -383,7 +386,7 @@
     nav.setAttribute('aria-label', 'Related use case models');
     for (const [view, label] of [
       ['workflow', 'Workflow'], ['mockup', 'Mockup'], ['information', 'Information'],
-      ['component', 'Component'], ['messaging', 'Messaging']
+      ['component', 'Component'], ['messaging', 'Messaging'], ['impact', 'Impact Assessment']
     ]) {
       const link = element('button', label);
       link.type = 'button';
@@ -394,11 +397,189 @@
         relatedView = view;
         modelStatus = '';
         render();
-        byId({ workflow: 'workflow-title', mockup: 'mockups-title', information: 'information-title', component: 'component-title', messaging: 'messaging-title' }[view])?.focus();
+        byId({ workflow: 'workflow-title', mockup: 'mockups-title', information: 'information-title', component: 'component-title', messaging: 'messaging-title', impact: 'impact-title' }[view])?.focus();
       });
       nav.append(link);
     }
     return nav;
+  }
+
+  function impactItems(state) {
+    const expansion = currentExpansion(state);
+    const workflow = expansion?.workflow ?? state.diagram;
+    return [
+      ['workflow', 'Workflow', workflow, expansion?.verified ? 'Verified expanded workflow' : 'Workflow draft'],
+      ['mockup', 'Mockup', state.mockupDraft, 'Screen states'],
+      ['information', 'Information', state.informationModel, 'Entities and relationships'],
+      ['component', 'Component', state.componentModel, 'Responsibilities and dependencies'],
+      ['messaging', 'Messaging', state.messagingModel, 'Participants and message flows']
+    ].map(([key, title, model, description]) => ({
+      key, title, model, description,
+      source: model ? JSON.stringify(key === 'workflow' ? [workflowModelSource(model), description] : model) : ''
+    }));
+  }
+
+  function currentImpactDecision(state, item) {
+    const decision = state.impactAssessment?.items?.[item.key];
+    return decision?.source === item.source ? decision.status : null;
+  }
+
+  function impactAssessmentApproved(state) {
+    return !!state.impactAssessment?.approved && impactItems(state).every(item => currentImpactDecision(state, item));
+  }
+
+  function renderImpactAssessment(state) {
+    const heading = element('h2', 'Impact Assessment');
+    heading.id = 'impact-title';
+    heading.tabIndex = -1;
+    const message = element('p');
+    message.setAttribute('role', 'status');
+    const items = impactItems(state);
+    const list = element('div', '', 'impact-checklist');
+    pendingArea.append(heading, element('p', useCaseName(selectedProblem())), relatedModelLinks(),
+      element('p', 'Review the saved models for this use case. Approve each one you need, or mark it Not applicable.'),
+      list);
+    const approve = element('button', 'Approve impact assessment', 'primary');
+    approve.type = 'button';
+    function updateStatus() {
+      const latest = problemState();
+      const complete = items.every(item => currentImpactDecision(latest, item));
+      const approved = impactAssessmentApproved(latest);
+      approve.disabled = requesting || !complete || approved;
+      message.textContent = approved ? 'Impact assessment approved.'
+        : complete ? 'Checklist complete. Ready to approve.' : 'Review all five checklist items to approve the assessment.';
+    }
+    for (const item of items) {
+      const row = element('section', '', 'impact-checklist-item');
+      const preview = element('div', '', 'impact-thumbnail');
+      preview.append(item.model ? impactThumbnail(item) : element('span', 'No saved model'));
+      const content = element('div');
+      const open = taskAction(item.title, () => {
+        relatedView = item.key;
+        modelStatus = '';
+        render();
+      });
+      const title = element('h3');
+      title.append(open);
+      content.append(title);
+      content.append(element('p', item.model ? item.description : 'Build this model or mark it Not applicable.'));
+      const choices = element('fieldset', '', 'impact-choices');
+      const legend = element('legend', 'Review ' + item.title);
+      legend.className = 'impact-sr-only';
+      choices.append(legend);
+      const radios = [];
+      for (const [status, label] of [['approved', 'Approved'], ['not-applicable', 'Not applicable']]) {
+        const wrapper = element('label');
+        const choice = element('input');
+        choice.type = 'radio';
+        choice.name = 'impact-' + item.key;
+        choice.value = status;
+        choice.checked = currentImpactDecision(state, item) === status;
+        choice.disabled = requesting || (status === 'approved' && !item.model);
+        radios.push(choice);
+        choice.addEventListener('change', () => {
+          if (!choice.checked || requesting) return;
+          const latest = problemState();
+          const next = { ...latest.impactAssessment?.items, [item.key]: { source: item.source, status } };
+          if (!saveProblem({ ...latest, impactAssessment: { items: next, approved: false } })) {
+            const saved = currentImpactDecision(latest, item);
+            for (const radio of radios) radio.checked = radio.value === saved;
+            message.textContent = 'Athena could not save this checklist decision.';
+            return;
+          }
+          renderMandatoryTasks(problemState());
+          updateStatus();
+        });
+        wrapper.append(choice, element('span', label));
+        choices.append(wrapper);
+      }
+      content.append(choices);
+      row.append(preview, content);
+      list.append(row);
+    }
+    approve.addEventListener('click', () => {
+      const latest = problemState();
+      if (requesting || !impactItems(latest).every(item => currentImpactDecision(latest, item))) return;
+      if (saveProblem({ ...latest, impactAssessment: { ...latest.impactAssessment, approved: true } })) {
+        renderMandatoryTasks(problemState());
+        updateStatus();
+      } else {
+        message.textContent = 'Athena could not save the impact assessment approval.';
+      }
+    });
+    pendingArea.append(message, approve);
+    updateStatus();
+  }
+
+  function impactThumbnail(item) {
+    const model = item.model;
+    const svg = svgElement('svg', { viewBox: '0 0 240 128', role: 'img', 'aria-label': item.title + ' thumbnail' });
+    function rect(x, y, width, height, fill) {
+      svg.append(svgElement('rect', { x, y, width, height, rx: 3, fill, stroke: '#7486a4' }));
+    }
+    function line(x1, y1, x2, y2, dashed = false) {
+      svg.append(svgElement('line', { x1, y1, x2, y2, stroke: '#7486a4',
+        'stroke-dasharray': dashed ? '3 2' : 'none' }));
+    }
+    function text(value, x, y, length = 20) {
+      const label = svgElement('text', { x, y, 'text-anchor': 'middle', fill: '#172239', 'font-size': 8 });
+      label.textContent = String(value).length > length ? String(value).slice(0, length - 1) + '…' : value;
+      svg.append(label);
+    }
+    if (item.key === 'mockup') {
+      const state = model.states[0];
+      rect(22, 8, 196, 112, '#ffffff');
+      rect(22, 8, 196, 23, '#dfe7f4');
+      text(model.title, 120, 23, 30);
+      state.rows.slice(0, 4).forEach((row, index) => {
+        text(row.label, 78, 45 + index * 13, 17);
+        text(row.value, 171, 45 + index * 13, 15);
+      });
+      if (state.primaryAction) {
+        rect(113, 91, 95, 20, '#e6dcff');
+        text(state.primaryAction, 160, 104, 17);
+      }
+    } else if (item.key === 'messaging') {
+      const participants = model.participants;
+      const x = name => (participants.indexOf(name) + 0.5) * 240 / participants.length;
+      const width = Math.min(66, 200 / participants.length);
+      for (const name of participants) {
+        line(x(name), 27, x(name), 119, true);
+        rect(x(name) - width / 2, 7, width, 20, '#dfe7f4');
+        text(name, x(name), 20, Math.max(5, Math.floor(width / 4)));
+      }
+      model.flows[0].messages.slice(0, 5).forEach((message, index) => {
+        const from = x(message.from), to = x(message.to), y = 43 + index * 17;
+        line(from, y, to, y, message.kind === 'response');
+        line(to, y, to + (to > from ? -4 : 4), y - 3);
+        text(message.label, (from + to) / 2, y - 4, 18);
+      });
+    } else {
+      const workflow = item.key === 'workflow';
+      const nodes = workflow ? model.steps : model.entities;
+      const edges = workflow ? model.edges.map(edge => [edge.from - 1, edge.to - 1])
+        : model.relationships.map(edge => [nodes.findIndex(node => node.name === edge.from),
+          nodes.findIndex(node => node.name === edge.to)]);
+      const ranks = nodes.map((_, index) => workflow ? 0 : Math.floor(index / 3));
+      if (workflow) {
+        for (const [from, to] of [...edges].sort((a, b) => a[0] - b[0])) ranks[to] = Math.max(ranks[to], ranks[from] + 1);
+      }
+      const rows = Math.max(...ranks) + 1;
+      const points = nodes.map((_, index) => {
+        const row = ranks[index];
+        const inRow = ranks.flatMap((rank, number) => rank === row ? [number] : []);
+        return { x: (inRow.indexOf(index) + 0.5) * 240 / inRow.length,
+          y: (row + 0.5) * 128 / rows, width: Math.min(82, 212 / inRow.length), height: Math.min(19, 105 / rows) };
+      });
+      for (const [from, to] of edges) {
+        if (points[from] && points[to]) line(points[from].x, points[from].y, points[to].x, points[to].y);
+      }
+      points.forEach(({ x, y, width, height }, index) => {
+        rect(x - width / 2, y - height / 2, width, height, '#edf2fb');
+        if (height >= 10) text(nodes[index].name ?? nodes[index].label, x, y + 3, Math.floor(width / 4));
+      });
+    }
+    return svg;
   }
 
   function renderRelatedModel(state, view) {
@@ -2355,6 +2536,7 @@
       if (isUseCaseDiagram) renderUseCaseDiagram();
       else if (isMockups) renderMockups(state);
       else if (isRelatedModel) renderRelatedModel(state, relatedView);
+      else if (hasDetail && relatedView === 'impact') renderImpactAssessment(state);
       else if (isPending) {
         const label = areaButtons.find(button => button.dataset.area === activeArea)?.textContent;
         pendingArea.append(element('h2', label), element('p', 'This area is not available yet.'));
@@ -2619,6 +2801,12 @@
             !points(layout.positions, true) || !points(layout.bends) ||
             !points(layout.labels ?? {}) || !points(layout.comments ?? {}))) throw new Error('The saved workflow layout is invalid.');
       }
+    }
+    if (state.impactAssessment !== undefined &&
+        (typeof state.impactAssessment?.approved !== 'boolean' || !state.impactAssessment.items ||
+         !Object.values(state.impactAssessment.items).every(item => typeof item?.source === 'string' &&
+           ['approved', 'not-applicable'].includes(item.status)))) {
+      throw new Error('The saved impact assessment checklist is invalid.');
     }
     if (state.acceptanceReview !== undefined && (typeof state.acceptanceReview?.source !== 'string' ||
         !Array.isArray(state.acceptanceReview.decisions) || !state.acceptanceReview.decisions.every(item =>
