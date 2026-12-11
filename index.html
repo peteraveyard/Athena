@@ -225,7 +225,7 @@ header #project-areas button[aria-pressed="true"]{border-color:#a78bec}
 .workflow-edit-tools button:disabled{opacity:.5;cursor:default}
 .workflow-lines .workflow-line-hit{fill:none;stroke:transparent;stroke-width:12;pointer-events:stroke;cursor:pointer}
 .workflow-lines .workflow-line-hit:hover{stroke:#7855b652}
-.workflow-line-menu{position:absolute;z-index:7;display:grid;gap:5px;width:220px;padding:8px;border:1px solid #cbd3e5;border-radius:8px;background:#fff;box-shadow:0 5px 18px #17223929}
+.workflow-line-menu{position:fixed;z-index:30;display:grid;gap:5px;width:250px;max-width:calc(100vw - 16px);max-height:calc(100dvh - 16px);overflow:auto;padding:8px;border:1px solid #cbd3e5;border-radius:8px;background:#fff;box-shadow:0 5px 18px #17223929}
 .workflow-line-menu[hidden]{display:none}
 .workflow-line-menu button:not(.primary){text-align:left;background:#fff;color:#172239}
 .workflow-line-menu [role=status]:empty{display:none}
@@ -508,6 +508,6 @@ render();
 <script src="diagnostic-ui.js?v=project-areas"></script>
 <script src="project-storage.js?v=linked-capability"></script>
 <script src="capability-canvas.js?v=use-case-drilldown"></script>
-<script src="workflow-discovery.js?v=workflow-model-sync"></script>
+<script src="workflow-discovery.js?v=cursor-line-menu"></script>
 </body>
 </html>

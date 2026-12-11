@@ -1774,7 +1774,20 @@
     frame.setAttribute('aria-label', label);
     const links = svgElement('svg', { class: 'workflow-lines', 'aria-hidden': 'true' });
     const preview = svgElement('svg', { class: 'workflow-lines workflow-edit-preview', 'aria-hidden': 'true' });
-    frame.append(links, preview, menu);
+    frame.append(links, preview);
+    view.append(menu);
+    function positionLineMenu(x, y) {
+      const margin = 8;
+      menu.hidden = false;
+      const { width, height } = menu.getBoundingClientRect();
+      const viewportWidth = document.documentElement.clientWidth;
+      const viewportHeight = document.documentElement.clientHeight;
+      const left = x + width + margin <= viewportWidth ? x + margin : x - width - margin;
+      const top = y + height + margin <= viewportHeight ? y + margin : y - height - margin;
+      menu.style.left = Math.max(margin, Math.min(left, viewportWidth - width - margin)) + 'px';
+      menu.style.top = Math.max(margin, Math.min(top, viewportHeight - height - margin)) + 'px';
+    }
+
     function openLineMenu(index, x, y, handle) {
       selectConnection({ index }, handle);
       const edge = record.edges[index];
@@ -1793,15 +1806,14 @@
           saveEdit({ ...record, edges }, 'Connection comment saved.');
         });
         menu.replaceChildren(editor);
-        entry.input.focus();
+        positionLineMenu(x, y);
+        entry.input.focus({ preventScroll: true });
       });
       const close = taskAction('Close', () => { menu.hidden = true; handle?.focus(); });
       const message = element('p');
       message.setAttribute('role', 'status');
       menu.replaceChildren(removeLine, comment, close, message);
-      menu.style.left = Math.max(4, Math.min(x, frame.clientWidth - 224)) + 'px';
-      menu.style.top = Math.max(4, y + 6) + 'px';
-      menu.hidden = false;
+      positionLineMenu(x, y);
       removeLine.focus({ preventScroll: true });
     }
     menu.addEventListener('keydown', event => {
@@ -1843,7 +1855,7 @@
             selectConnection(connection, handle);
             handle.focus({ preventScroll: true });
           } else {
-            openLineMenu(connection.index, handle.offsetLeft, handle.offsetTop, handle);
+            openLineMenu(connection.index, event.clientX, event.clientY, handle);
           }
           return;
         }
@@ -1860,7 +1872,10 @@
       handle.addEventListener('click', event => {
         if (event.detail !== 0 || requesting) return;
         if (connection.index === undefined) selectConnection(connection, handle);
-        else openLineMenu(connection.index, handle.offsetLeft, handle.offsetTop, handle);
+        else {
+          const bounds = handle.getBoundingClientRect();
+          openLineMenu(connection.index, bounds.right, bounds.bottom, handle);
+        }
       });
       handle.addEventListener('keydown', event => {
         if (event.key !== 'Delete' || connection.index === undefined || requesting) return;
@@ -2183,7 +2198,7 @@
           const hit = svgElement('path', { d: workflowRoutePath(route), class: 'workflow-line-hit' });
           hit.addEventListener('click', event => {
             event.stopPropagation();
-            openLineMenu(edgeIndex, event.clientX - bounds.left, event.clientY - bounds.top, handle);
+            openLineMenu(edgeIndex, event.clientX, event.clientY, handle);
           });
           links.append(hit);
         }
