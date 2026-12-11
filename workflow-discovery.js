@@ -1048,12 +1048,12 @@
     section.append(element('h3', 'Expanded workflow · ' + (expansion.verified ? 'Verified' : 'Draft'), 'workflow-expansion-heading'));
     if (expansion.updatedAt && !expansion.decisionsPending) {
       const status = element('p', expansion.diagramChanged
-        ? (expansion.handoffEdited ? 'Diagram connection updated and saved.' : 'Diagram and business rules updated and saved.')
+        ? 'Diagram and business rules updated and saved.'
         : 'Review saved. The diagram steps and connections stayed the same.', 'workflow-expansion-status');
       status.setAttribute('role', 'status');
       section.append(status);
     }
-    section.append(diagramView(expansion.workflow, 'Expanded activity diagram'));
+    section.append(connectionEditor(state, expansion.workflow, expansion), diagramView(expansion.workflow, 'Expanded activity diagram'));
     const detail = element('div', '', 'workflow-notes');
     const groups = [
       ['Valid scenarios', state.triage.scenarios.filter(item => item.disposition === 'retained').map(item =>
@@ -1570,7 +1570,8 @@
     workspace.append(header);
     if (state.diagram) {
       const expansion = currentExpansion(state);
-      workspace.append(expansion ? expansionView(state, expansion) : diagramView(state.diagram));
+      if (expansion) workspace.append(expansionView(state, expansion));
+      else workspace.append(connectionEditor(state, state.diagram), diagramView(state.diagram));
       const detail = element('div', '', 'workflow-notes');
       if (state.diagram.exclusions.length) detail.append(notes('Out of scope', state.diagram.exclusions));
       if (state.diagram.openDecisions.length) detail.append(notes('Open decisions', state.diagram.openDecisions));
@@ -1603,6 +1604,107 @@
     return true;
   }
 
+  function changeConnection(diagram, edgeIndex, target, expanded) {
+    const edges = diagram.edges.map((edge, index) => index === edgeIndex ? { ...edge, to: target } : edge);
+    if (edges[edgeIndex].to <= edges[edgeIndex].from) {
+      const numbers = diagram.steps.map((_, index) => index + 1);
+      const inbound = numbers.map(number => edges.filter(edge => edge.to === number).length);
+      const order = numbers.filter(number => !inbound[number - 1]);
+      if (order.length !== 1 || order[0] !== 1) throw new Error('The connection would create a loop or disconnect a step.');
+      for (const node of order) {
+        for (const edge of edges.filter(edge => edge.from === node)) {
+          if (--inbound[edge.to - 1] === 0) order.push(edge.to);
+        }
+      }
+      if (order.length !== numbers.length) throw new Error('The connection would create a loop or disconnect a step.');
+      const positions = new Map(order.map((number, index) => [number, index + 1]));
+      return validateDiagram({ ...diagram, steps: order.map(number => diagram.steps[number - 1]),
+        edges: edges.map(edge => ({ ...edge, from: positions.get(edge.from), to: positions.get(edge.to) }))
+      }, expanded ? 24 : 12, expanded ? 72 : 36);
+    }
+    return validateDiagram({ ...diagram, edges }, expanded ? 24 : 12, expanded ? 72 : 36);
+  }
+
+  function saveWorkflowConnection(state, expansion, diagram, turns = state.turns) {
+    const changes = expansion
+      ? { expansion: { ...expansion, workflow: diagram, verified: false, handoffEdited: true,
+          updatedAt: new Date().toISOString(), diagramChanged: true } }
+      : { diagram, revision: state.revision + 1, confirmedRevision: null };
+    return saveProblem({ ...state, ...changes, turns });
+  }
+
+  function connectionEditor(state, diagram, expansion) {
+    const editor = element('details', '', 'workflow-connection-editor');
+    editor.id = 'workflow-connection-editor';
+    editor.append(element('summary', 'Edit connections'));
+    const form = element('form');
+    const edgeLabel = element('label', 'Connection');
+    const edgeSelect = element('select');
+    const destinationLabel = element('label', 'New destination');
+    const destination = element('select');
+    for (const [index, edge] of diagram.edges.entries()) {
+      const label = diagram.steps[edge.from - 1].label + ' → ' + diagram.steps[edge.to - 1].label;
+      const option = element('option', label + (edge.label ? ' (' + edge.label + ')' : ''));
+      option.value = String(index);
+      edgeSelect.append(option);
+    }
+    function chooseTargets() {
+      const edge = diagram.edges[Number(edgeSelect.value)];
+      if (!edge) return;
+      destination.replaceChildren();
+      diagram.steps.forEach((step, index) => {
+        const target = index + 1;
+        if (target === edge.from) return;
+        const option = element('option', step.label);
+        option.value = String(target);
+        option.selected = edge.to === target;
+        destination.append(option);
+      });
+    }
+    chooseTargets();
+    edgeSelect.disabled = destination.disabled = requesting || !diagram.edges.length;
+    edgeSelect.addEventListener('change', chooseTargets);
+    edgeLabel.append(edgeSelect);
+    destinationLabel.append(destination);
+    const save = element('button', 'Save connection', 'primary');
+    save.type = 'submit';
+    save.disabled = requesting || !diagram.edges.length;
+    const status = element('p');
+    status.setAttribute('role', 'status');
+    form.append(edgeLabel, destinationLabel, save, status);
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      if (requesting || problemState() !== state) return;
+      const edgeIndex = Number(edgeSelect.value);
+      const target = Number(destination.value);
+      const edge = diagram.edges[edgeIndex];
+      if (!edge || edge.to === target) {
+        status.textContent = 'Choose a different destination to change this connection.';
+        return;
+      }
+      if (diagram.edges.some((line, index) => index !== edgeIndex && line.from === edge.from && line.to === target && line.label === edge.label)) {
+        status.textContent = 'This connection already exists.';
+        return;
+      }
+      let updated;
+      try {
+        updated = changeConnection(diagram, edgeIndex, target, !!expansion);
+      } catch {
+        status.textContent = 'That destination would create a loop or leave a step disconnected.';
+        return;
+      }
+      if (!saveWorkflowConnection(state, expansion, updated)) {
+        status.textContent = 'Athena could not save the connection. Try again.';
+        return;
+      }
+      render();
+      banner.textContent = 'Connection saved to “' + diagram.steps[target - 1].label + '”.';
+      byId('workflow-connection-editor')?.querySelector('summary')?.focus();
+    });
+    editor.append(form);
+    return editor;
+  }
+
   function rewireHandoff(diagram, message, expanded = false) {
     const words = decisionKey(message);
     const command = words.match(/\b(?:pass control|wire|rewire|connect|redirect|route|link)\b(.*?)\bto\b\s+(.+)$/);
@@ -1620,13 +1722,12 @@
       return { reply: '“' + fromName + '” does not have one outgoing connection to replace.' };
     }
     if (outgoing[0].to === to) return { reply: 'The diagram already connects “' + fromName + '” to “' + toName + '”.' };
-    const edges = diagram.edges.map(edge => edge.from === from ? { ...edge, to } : edge);
     try {
-      validateDiagram({ ...diagram, edges }, expanded ? 24 : 12, expanded ? 72 : 36);
+      const updated = changeConnection(diagram, diagram.edges.indexOf(outgoing[0]), to, expanded);
+      return { diagram: updated, reply: 'Updated the diagram: “' + fromName + '” now goes directly to “' + toName + '”.' };
     } catch {
-      return { reply: 'That connection would leave a step disconnected or create an unsupported loop.' };
+      return { reply: 'That connection would leave a step disconnected or create a loop.' };
     }
-    return { diagram: { ...diagram, edges }, reply: 'Updated the diagram: “' + fromName + '” now goes directly to “' + toName + '”.' };
   }
 
   async function send() {
@@ -1638,12 +1739,8 @@
     const handoff = displayed && rewireHandoff(displayed, message, !!expansion);
     if (handoff) {
       if (handoff.diagram) {
-        const changes = expansion
-          ? { expansion: { ...expansion, workflow: handoff.diagram, verified: false,
-              handoffEdited: true, updatedAt: new Date().toISOString(), diagramChanged: true } }
-          : { diagram: handoff.diagram, revision: state.revision + 1, confirmedRevision: null };
         const turns = [...(state.turns ?? []), { speaker: 'You', message }, { speaker: 'Athena', message: handoff.reply }];
-        if (!saveProblem({ ...state, ...changes, turns })) return;
+        if (!saveWorkflowConnection(state, expansion, handoff.diagram, turns)) return;
         promptField.value = '';
         render();
       }

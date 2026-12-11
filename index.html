@@ -207,6 +207,11 @@ body:has(.project-items:not([hidden])) .shell{min-height:calc(100vh - 162px)}
 .acceptance-review-choices label{display:flex;align-items:center;gap:6px;margin:0 0 8px}
 .acceptance-review-choices input{width:auto;margin:0}
 .acceptance-criterion label[hidden]{display:none}
+.workflow-connection-editor{padding:10px 24px;border-bottom:1px solid #dce0eb}
+.workflow-connection-editor summary{cursor:pointer;font-weight:650}
+.workflow-connection-editor form{margin-top:12px;max-width:48rem}
+.workflow-connection-editor select{width:100%;font:inherit;padding:6px}
+.workflow-connection-editor [role=status]{margin-top:8px}
 </style>
 </head>
 <body>
@@ -219,7 +224,7 @@ body:has(.project-items:not([hidden])) .shell{min-height:calc(100vh - 162px)}
 <h2 id="diagnostic-heading">Ask Athena</h2>
 <p id="workflow-intake" hidden></p>
 <form id="diagnostic-prompt">
-<label>Your message<textarea id="diagnostic-message" rows="3" maxlength="4000" required placeholder="Describe the business you want to model."></textarea></label>
+<label>Your message<textarea id="diagnostic-message" rows="6" maxlength="4000" required placeholder="Describe the business you want to model."></textarea></label>
 <button class="primary" id="diagnostic-send">Send to Athena</button>
 </form>
 <p id="diagnostic-status" role="status"></p>
@@ -469,6 +474,6 @@ render();
 <script src="diagnostic-ui.js?v=project-areas"></script>
 <script src="project-storage.js?v=linked-capability"></script>
 <script src="capability-canvas.js?v=use-case-drilldown"></script>
-<script src="workflow-discovery.js?v=named-handoff"></script>
+<script src="workflow-discovery.js?v=editable-connections"></script>
 </body>
 </html>
