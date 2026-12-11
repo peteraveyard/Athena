@@ -86,7 +86,7 @@ header #save-project-status{min-width:0;overflow-wrap:anywhere;color:#d5ddf0;fon
 .location-row input{min-width:0}
 .location-row button{min-width:44px;font-weight:700}
 @media(min-width:801px){
-  .workspace-sidebar{display:grid;grid-template-rows:minmax(0,3fr) minmax(0,2fr);height:calc(100dvh - 118px);min-height:480px;position:sticky;top:0}
+  .workspace-sidebar{display:grid;grid-template-rows:minmax(0,1fr);height:calc(100dvh - 118px);min-height:480px;position:sticky;top:0}
   .workspace-sidebar #diagnostic{display:flex;flex-direction:column;overflow:auto}
   .workspace-sidebar #diagnostic .transcript{flex:1 1 auto;min-height:0;max-height:none}
   .workspace-sidebar #diagnostic form{flex-shrink:0}
@@ -131,7 +131,7 @@ header #save-project-status{min-width:0;overflow-wrap:anywhere;color:#d5ddf0;fon
 <ol id="workflow-task-list" aria-live="polite"></ol>
 </section>
 </section>
-<section class="overview" aria-labelledby="overview-heading">
+<section class="overview" aria-labelledby="overview-heading" hidden>
 <h2 id="overview-heading">Modelling overview</h2>
 <div id="overview-viewport" class="overview-viewport" aria-hidden="true" inert></div>
 </section>
