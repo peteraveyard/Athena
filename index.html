@@ -221,6 +221,8 @@ header #project-areas button[aria-pressed="true"]{border-color:#a78bec}
 .workflow-move-handle{transform:translate(-50%,-50%);font-size:9px}
 .workflow-edit-preview{z-index:4}
 .workflow-edit-preview path{stroke:#532da2;stroke-width:2;stroke-dasharray:5 4}
+.workflow-connection-handle[aria-pressed="true"]{background:#532da2;color:#fff}
+.workflow-edit-tools button:disabled{opacity:.5;cursor:default}
 </style>
 </head>
 <body>
@@ -483,6 +485,6 @@ render();
 <script src="diagnostic-ui.js?v=project-areas"></script>
 <script src="project-storage.js?v=linked-capability"></script>
 <script src="capability-canvas.js?v=use-case-drilldown"></script>
-<script src="workflow-discovery.js?v=direct-diagram-edit"></script>
+<script src="workflow-discovery.js?v=delete-workflow-connection"></script>
 </body>
 </html>

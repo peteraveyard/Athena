@@ -1402,13 +1402,46 @@
     toggle.id = 'toggle-workflow-edit';
     toggle.setAttribute('aria-pressed', String(editingWorkflow));
     tools.append(toggle);
+    const remove = taskAction('Delete connection', deleteSelectedConnection);
+    remove.disabled = true;
+    if (editingWorkflow) tools.append(remove);
     const status = element('p', editingWorkflow
-      ? 'Click activity text to edit it. Drag a + to add a connection, or drag an arrow handle to move it.' : '');
+      ? 'Click activity text to edit it. Drag a + to add a connection, drag an arrow handle to move it, or click the handle to select it for deletion.' : '');
     status.setAttribute('role', 'status');
     tools.append(status);
     view.append(tools);
     let selectedConnection;
+    let selectedHandle;
     let drag;
+
+    function selectConnection(connection, handle) {
+      selectedHandle?.setAttribute('aria-pressed', 'false');
+      selectedConnection = connection;
+      selectedHandle = handle;
+      handle?.setAttribute('aria-pressed', 'true');
+      remove.disabled = requesting || connection?.index === undefined;
+      if (connection?.index !== undefined) {
+        const edge = record.edges[connection.index];
+        status.textContent = 'Selected: ' + record.steps[edge.from - 1].label + ' → ' + record.steps[edge.to - 1].label +
+          '. Choose Delete connection or activate another activity to move it.';
+      } else if (connection) {
+        status.textContent = 'Choose the destination by activating its activity text.';
+      }
+    }
+
+    function deleteSelectedConnection() {
+      if (requesting || selectedConnection?.index === undefined) return;
+      const edges = record.edges.filter((_, index) => index !== selectedConnection.index);
+      let updated;
+      try {
+        updated = validateWorkflowConnections(record, edges, !!expansion);
+      } catch {
+        status.textContent = 'This is the only incoming connection for that activity. Add another incoming connection before deleting it.';
+        return;
+      }
+      saveEdit(updated, 'Connection deleted.');
+      byId('toggle-workflow-edit')?.focus();
+    }
     function saveEdit(updated, message) {
       if (requesting || problemState() !== state) return;
       if (!saveWorkflowConnection(state, expansion, updated)) {
@@ -1449,28 +1482,36 @@
       handle.type = 'button';
       handle.setAttribute('aria-label', label);
       handle.title = label;
+      handle.setAttribute('aria-pressed', 'false');
       handle.disabled = requesting;
       handle.addEventListener('pointerdown', event => {
         if (event.button !== 0 || requesting) return;
         event.preventDefault();
         handle.setPointerCapture(event.pointerId);
         const origin = handle.getBoundingClientRect();
-        drag = { connection, x: origin.left + origin.width / 2, y: origin.top + origin.height / 2 };
-        selectedConnection = null;
+        drag = { connection, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY,
+          x: origin.left + origin.width / 2, y: origin.top + origin.height / 2 };
+        selectConnection(null);
       });
       handle.addEventListener('pointermove', event => {
-        if (!drag) return;
+        if (!drag || drag.pointerId !== event.pointerId ||
+            Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < 5) return;
         const bounds = frame.getBoundingClientRect();
         preview.replaceChildren(svgElement('path', { d: 'M ' + (drag.x - bounds.left) + ' ' +
           (drag.y - bounds.top) + ' L ' + (event.clientX - bounds.left) + ' ' + (event.clientY - bounds.top) }));
       });
       handle.addEventListener('pointerup', event => {
-        if (!drag) return;
-        const active = drag.connection;
+        if (!drag || drag.pointerId !== event.pointerId) return;
+        const active = drag;
         drag = null;
         preview.replaceChildren();
+        if (Math.hypot(event.clientX - active.startX, event.clientY - active.startY) < 5) {
+          selectConnection(connection, handle);
+          handle.focus({ preventScroll: true });
+          return;
+        }
         const target = document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-workflow-step]');
-        connect(active, Number(target?.dataset.workflowStep));
+        connect(active.connection, Number(target?.dataset.workflowStep));
       });
       handle.addEventListener('lostpointercapture', () => {
         drag = null;
@@ -1478,8 +1519,13 @@
       });
       handle.addEventListener('click', event => {
         if (event.detail !== 0 || requesting) return;
-        selectedConnection = connection;
-        status.textContent = 'Choose the destination by activating its activity text.';
+        selectConnection(connection, handle);
+      });
+      handle.addEventListener('keydown', event => {
+        if (event.key !== 'Delete' || connection.index === undefined || requesting) return;
+        event.preventDefault();
+        selectConnection(connection, handle);
+        deleteSelectedConnection();
       });
       return handle;
     }
@@ -1511,7 +1557,7 @@
         text.addEventListener('click', () => {
           if (selectedConnection) {
             const connection = selectedConnection;
-            selectedConnection = null;
+            selectConnection(null);
             connect(connection, index);
             return;
           }
