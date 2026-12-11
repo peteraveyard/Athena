@@ -138,6 +138,9 @@ body:has(.project-items:not([hidden])) .shell{min-height:calc(100vh - 162px)}
 @media(prefers-reduced-motion:reduce){.triage-progress::before{animation:none}}
 .triage-approval{display:flex;align-items:center;gap:8px;margin:8px 0}
 .triage-approval input{width:auto;margin:0}
+.workflow-expansion-heading{padding:16px 24px;margin:0}
+#workflow-expansion details{margin:8px 0}
+#workflow-expansion details summary{cursor:pointer;font-weight:600}
 </style>
 </head>
 <body>
@@ -395,6 +398,6 @@ render();
 <script src="diagnostic-ui.js?v=project-areas"></script>
 <script src="project-storage.js?v=linked-capability"></script>
 <script src="capability-canvas.js?v=linked-capability"></script>
-<script src="workflow-discovery.js?v=compact-scenarios"></script>
+<script src="workflow-discovery.js?v=expanded-workflow"></script>
 </body>
 </html>

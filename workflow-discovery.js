@@ -10,6 +10,7 @@
   const inputDrafts = new Map();
   let activeArea = null;
   let triageOpen = false;
+  let expandingWorkflow = false;
 
   const emptyProblem = { brief: '', revision: 0, diagram: null, confirmedRevision: null, turns: [] };
   const picker = byId('problem-picker');
@@ -167,7 +168,9 @@
         ? () => openTriage(state)
         : guide(workflowReady(state) ? 'Assign this problem situation to a capability first.'
           : 'Resolve open questions and confirm the Blue-Sky workflow first.')],
-      ['Verify the expanded workflow and business rules', false, later],
+      ['Verify the expanded workflow and business rules', !!currentExpansion(state)?.verified,
+        triageComplete(state) ? () => openExpansion(state)
+          : guide('Confirm Scenario Triage and save the approved scenario decisions first.')],
       ['Wireframe walkthrough (optional)', false, later],
       ['Review and approve acceptance tests', false, later],
       ['Review and confirm the Impact Assessment', false, later],
@@ -183,6 +186,9 @@
       const status = element('span', index === next ? 'Next' : '', 'workflow-task-next');
       item.setAttribute('aria-label', label + ', ' + (done ? 'completed' : index === next ? 'next task' : 'pending'));
       item.append(mark, taskAction(label, handler), status);
+      if (label === 'Verify the expanded workflow and business rules' && expandingWorkflow) {
+        item.append(element('span', 'Athena is drafting the expanded workflow…', 'triage-progress workflow-task-progress'));
+      }
       if (label === 'Scenario Triage' && requesting && triageOpen && !state.triage) {
         item.append(element('span', 'Athena is drafting scenarios…', 'triage-progress workflow-task-progress'));
       }
@@ -320,6 +326,94 @@
     return canStartTriage(state) && state.triage?.workflowRevision === state.revision &&
       !!state.triage.confirmed && state.triage.scenarios.every(item =>
         item.disposition === 'excluded' || !item.question || !!item.answer);
+  }
+
+  function currentExpansion(state) {
+    if (!triageComplete(state) || state.expansion?.source !== JSON.stringify(state.triage)) return null;
+    return state.expansion;
+  }
+
+  function showExpansion() {
+    const section = byId('workflow-expansion');
+    section?.scrollIntoView({ block: 'start' });
+    section?.focus();
+  }
+
+  async function openExpansion(state) {
+    if (requesting || problemState() !== state || !triageComplete(state)) return;
+    if (currentExpansion(state)) { showExpansion(); return; }
+    const scenarios = state.triage.scenarios.filter(item => item.disposition === 'retained');
+    if (!scenarios.length) {
+      banner.textContent = 'Approve at least one scenario before expanding the workflow.';
+      return;
+    }
+    if (!accessField.value) {
+      banner.textContent = 'Open Project and enter your AI access code to draft the expanded workflow.';
+      return;
+    }
+    requesting = expandingWorkflow = true;
+    byId('diagnostic-send').disabled = true;
+    banner.textContent = '';
+    render();
+    try {
+      const response = await fetch('/api/diagnostic', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Athena-Access-Code': accessField.value },
+        body: JSON.stringify({ phase: 'expanded-workflow', message: 'Draft the expanded workflow and business rules.',
+          context: { diagram: state.diagram, revision: state.revision, confirmedRevision: state.confirmedRevision,
+            brief: state.brief, evaluation: state.evaluation, scenarios } })
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Athena could not expand the workflow.');
+      const expansion = { ...result, source: JSON.stringify(state.triage), verified: false };
+      saveProblem({ ...state, expansion });
+    } catch (error) {
+      banner.textContent = error.message;
+    } finally {
+      requesting = expandingWorkflow = false;
+      byId('diagnostic-send').disabled = false;
+      render();
+      if (currentExpansion(problemState())) showExpansion();
+    }
+  }
+
+  function expansionView(state, expansion) {
+    const section = element('section');
+    section.id = 'workflow-expansion';
+    section.tabIndex = -1;
+    section.append(element('h3', 'Expanded workflow · ' + (expansion.verified ? 'Verified' : 'Draft'), 'workflow-expansion-heading'),
+      diagramView(expansion.workflow, 'Expanded activity diagram'));
+    const detail = element('div', '', 'workflow-notes');
+    const groups = [
+      ['Valid scenarios', state.triage.scenarios.filter(item => item.disposition === 'retained').map(item =>
+        item.id + ' · ' + item.title + '. ' + item.condition + ' → ' + item.outcome + (item.answer ? ' Decision: ' + item.answer : ''))],
+      ['Business rules', expansion.rules.map((item, index) =>
+        'BR-' + String(index + 1).padStart(2, '0') + ' · ' + item.statement + ' (' + item.scenarioId + ' · ' + item.source + ')')],
+      ['Acceptance criteria', expansion.criteria.map(item =>
+        item.scenarioId + ' · Given ' + item.given + ' · When ' + item.when + ' · Then ' + item.then)]
+    ];
+    for (const [title, entries] of groups) {
+      const group = element('details');
+      group.append(element('summary', title));
+      const list = element('ul');
+      for (const entry of entries) list.append(element('li', entry));
+      group.append(list);
+      detail.append(group);
+    }
+    if (expansion.workflow.openDecisions.length) detail.append(notes('Open decisions', expansion.workflow.openDecisions));
+    if (!expansion.verified) {
+      const verify = taskAction('Verify workflow and business rules', () => {
+        if (saveProblem({ ...state, expansion: { ...expansion, verified: true } })) {
+          render();
+          showExpansion();
+        }
+      });
+      verify.className = 'primary';
+      verify.disabled ||= !!expansion.workflow.openDecisions.length;
+      detail.append(verify);
+    }
+    section.append(detail);
+    return section;
   }
 
   function saveTriage(triage) {
@@ -469,10 +563,10 @@
     return panel;
   }
 
-  function diagramView(record) {
+  function diagramView(record, label = 'Blue-Sky activity diagram') {
     const diagram = withBoundaryNodes(record);
     const frame = element('div', '', 'canvas workflow-diagram');
-    frame.setAttribute('aria-label', 'Blue-Sky activity diagram');
+    frame.setAttribute('aria-label', label);
     const links = svgElement('svg', { class: 'workflow-lines', 'aria-hidden': 'true' });
     frame.append(links);
     const ranks = diagram.steps.map(() => 0);
@@ -631,7 +725,8 @@
     if (lastReply) header.append(element('p', lastReply.message, 'workflow-reply'));
     workspace.append(header);
     if (state.diagram) {
-      workspace.append(diagramView(state.diagram));
+      const expansion = currentExpansion(state);
+      workspace.append(expansion ? expansionView(state, expansion) : diagramView(state.diagram));
       const detail = element('div', '', 'workflow-notes');
       if (state.diagram.exclusions.length) detail.append(notes('Out of scope', state.diagram.exclusions));
       if (state.diagram.openDecisions.length) detail.append(notes('Open decisions', state.diagram.openDecisions));

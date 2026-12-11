@@ -91,10 +91,10 @@ const workflow = object({
 });
 
 // The renderer uses a topological order. Reorder a valid graph without changing its meaning.
-function normalizeWorkflow(diagram) {
+function normalizeWorkflow(diagram, maxSteps = 12, maxEdges = 36) {
   const { title, steps, edges } = diagram ?? {};
-  if (!title?.trim() || !Array.isArray(steps) || steps.length < 4 || steps.length > 12 ||
-      !steps.every(step => step?.label?.trim()) || !Array.isArray(edges) || edges.length > 36) return null;
+  if (!title?.trim() || !Array.isArray(steps) || steps.length < 4 || steps.length > maxSteps ||
+      !steps.every(step => step?.label?.trim()) || !Array.isArray(edges) || edges.length > maxEdges) return null;
 
   const offset = edges.some(edge => edge.from === 0 || edge.to === 0) ? 1 : 0;
   const links = edges.map(edge => ({ ...edge, from: edge.from + offset, to: edge.to + offset }));
@@ -151,20 +151,30 @@ export async function onRequestPost({ request, env }) {
   }
 
   const { phase, context, message } = input ?? {};
-  if (!['root', 'baseline', 'guardrails', 'capabilities', 'workflow', 'triage', 'capability-assignment'].includes(phase) || !context || typeof context !== 'object' ||
+  if (!['root', 'baseline', 'guardrails', 'capabilities', 'workflow', 'triage', 'capability-assignment', 'expanded-workflow'].includes(phase) || !context || typeof context !== 'object' ||
       typeof message !== 'string' || !message.trim() || message.length > 4000 ||
-      (!['root', 'workflow', 'triage', 'capability-assignment'].includes(phase) && !context.approvedRoot?.definition?.trim?.()) ||
+      (!['root', 'workflow', 'triage', 'capability-assignment', 'expanded-workflow'].includes(phase) && !context.approvedRoot?.definition?.trim?.()) ||
       (phase === 'capabilities' && (!context.baseline || !context.guardrails))) {
     return json({ error: 'Enter a message and approve the Root Definition before requesting capabilities.' }, 400);
   }
 
-  if (['triage', 'capability-assignment'].includes(phase) && (!Number.isInteger(context.revision) || context.revision < 1 ||
+  if (['triage', 'capability-assignment', 'expanded-workflow'].includes(phase) && (!Number.isInteger(context.revision) || context.revision < 1 ||
       context.confirmedRevision !== context.revision || !normalizeWorkflow(context.diagram) ||
       !Array.isArray(context.diagram.openDecisions) || context.diagram.openDecisions.length)) {
     return json({ error: 'Confirm the current workflow and resolve its open questions before continuing.' }, 400);
   }
 
-  const schema = object(phase === 'capability-assignment' ? { name: string }
+  if (phase === 'expanded-workflow' && (!Array.isArray(context.scenarios) ||
+      !context.scenarios.length || context.scenarios.length > 40 ||
+      !context.scenarios.every(item => item?.id && item.title && (!item.question || item.answer)))) {
+    return json({ error: 'Confirm the scenario backlog and save each approved scenario decision first.' }, 400);
+  }
+
+  const rule = object({ scenarioId: string, statement: string, source: string });
+  const criterion = object({ scenarioId: string, given: string, when: string, then: string });
+  const schema = object(phase === 'expanded-workflow'
+    ? { workflow, rules: { type: 'array', items: rule }, criteria: { type: 'array', items: criterion } }
+    : phase === 'capability-assignment' ? { name: string }
     : phase === 'triage' ? { scenarios: { type: 'array', items: scenario } }
     : phase === 'workflow' ? { reply: string, workflow: nullable(workflow),
       decisionUpdates: { type: 'array', items: decisionUpdate } }
@@ -181,9 +191,11 @@ export async function onRequestPost({ request, env }) {
       body: JSON.stringify({
         model: 'gpt-4.1-mini',
         store: false,
-        instructions: phase === 'capability-assignment' ? capabilityAssignmentInstructions : phase === 'triage' ? triageInstructions : phase === 'workflow' ? workflowInstructions : diagnostic + '\nCurrent phase: ' + phase,
+        instructions: phase === 'expanded-workflow'
+          ? 'Expand the confirmed Blue-Sky activity diagram using only the approved scenarios and saved decisions. Preserve scope, actors and successful outcome. Represent meaningful branches and outcomes with a connected acyclic graph of 4–24 steps and up to 72 edges, using 1-based step numbers. Represent retry as an outcome if a loop would be needed. Record any uncertainty in openDecisions. Draft explicit business rules grounded in the evidence, naming the source and referencing the supplied scenario ID. Draft one testable Given–When–Then criterion per approved scenario. Do not invent policy or include declined scenarios.'
+          : phase === 'capability-assignment' ? capabilityAssignmentInstructions : phase === 'triage' ? triageInstructions : phase === 'workflow' ? workflowInstructions : diagnostic + '\nCurrent phase: ' + phase,
         input: JSON.stringify(repair ? { context, message, repair } : { context, message }),
-        max_output_tokens: phase === 'triage' ? 4800 : 2200,
+        max_output_tokens: phase === 'expanded-workflow' ? 9500 : phase === 'triage' ? 4800 : 2200,
         text: { format: { type: 'json_schema', name: 'athena_diagnostic', strict: true, schema } }
       })
     });
@@ -215,6 +227,17 @@ export async function onRequestPost({ request, env }) {
   try {
     let result = await requestModel();
     if (result instanceof Response) return result;
+    if (phase === 'expanded-workflow') {
+      const diagram = normalizeWorkflow(result.workflow, 24, 72);
+      const ids = new Set(context.scenarios.map(item => item.id));
+      if (!diagram || !Array.isArray(result.rules) || !Array.isArray(result.criteria) ||
+          !result.rules.every(item => ids.has(item.scenarioId) && item.statement?.trim() && item.source?.trim()) ||
+          !result.criteria.every(item => ids.has(item.scenarioId) && item.given?.trim() && item.when?.trim() && item.then?.trim()) ||
+          result.criteria.length !== ids.size || new Set(result.criteria.map(item => item.scenarioId)).size !== ids.size) {
+        return json({ error: 'Athena returned an incomplete expanded workflow. Try again.' }, 502);
+      }
+      return json({ workflow: diagram, rules: result.rules, criteria: result.criteria });
+    }
     if (phase === 'workflow') {
       const earlier = Array.isArray(context.diagram?.openDecisions) ? context.diagram.openDecisions : [];
       function resolve(result) {
