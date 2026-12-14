@@ -571,6 +571,7 @@
   function render() {
     page = pages().includes(state.page) ? state.page : "categories";
     if (context) {
+      context.prompt(state.modelView || page);
       const modelView = window.reportModels.mount({
         host:dialog, state, context, save, render, current:!!currentDraftMatches(),
         open: target=>{delete state.modelView;go(target);},

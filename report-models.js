@@ -282,8 +282,7 @@
     const draft=current ? state.requirements : null;
     const saved=models(state,current);
     const view=state.modelView;
-    const prompt=document.getElementById('chart-prompt');
-    prompt.hidden=true;
+    window.reportModels.command=null;
     const active=view || (['stories','rules','approval'].includes(state.page)?'stories':'questions');
     const nav=document.createElement('nav');
     nav.className='related-model-links';
@@ -360,11 +359,8 @@
       else node(panel,'p',legacy?'Regenerate to replace the earlier question-based model with proposed fields and calculations.':'Derive typed source fields, grouping and calculations from the included User Stories.');
     } else if (view==='mockup') {
       const controls=node(panel,'div','','actionrow');
-      const input=document.getElementById('chart-message');
-      const feedback=document.getElementById('chart-status');
-      if (prompt.dataset.case!==context.id) {input.value='';prompt.dataset.case=context.id;}
-      feedback.textContent='';
-      prompt.hidden=false;
+      const input=document.getElementById('diagnostic-message');
+      const feedback=document.getElementById('view-answer');
       let requested=null, requestedIds=[];
       const generate=action(controls,m.mockup?'Regenerate report mockup':'Generate report mockup',async()=>{
         if (!code()) {message.textContent='Enter the AI access code in Project settings first.';return;}
@@ -416,13 +412,12 @@
         feedback.textContent=type+' saved. The figures are unchanged.';
         return true;
       }
-      prompt.onsubmit=event=>{
-        event.preventDefault();
-        const text=input.value.trim();
+      window.reportModels.command=text=>{
         const type=requestedType(text);
-        if (!type) {feedback.textContent='Try “Change to a line chart” or “Show RR-001 as a table”.';return;}
+        if (!type || /^(what|why|which|how|when|explain|should)\b/i.test(text)) return false;
         const ids=(text.match(/\b(?:RR|US)-\d+\b/gi)||[]).map(id=>id.toUpperCase());
         if (applyChart(type,ids)) input.value='';
+        return true;
       };
       if (m.mockup) {
         function chooser(label,values) {

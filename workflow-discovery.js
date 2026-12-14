@@ -59,9 +59,62 @@
     return saveItems(items.map(item => item.id === current.id ? { ...item, state } : item), current.id, base);
   }
 
-  function draftKey(area = activeArea) {
-    return area === 'problem' ? 'problem:' + (selectedProblem()?.id ?? '') : area;
+  // Only the capability and workflow editors use the original editing requests.
+  let promptView = null;
+  const responses = new Map();
+  const pendingPrompts = new Set();
+  function showPrompt(screen, native=false, hint='') {
+    const key = JSON.stringify([activeProject().id,activeArea,
+      activeArea==='problem' ? (showUseCaseDiagram ? useCaseCapabilityId : selectedProblem()?.id) : null,screen]);
+    if (promptView?.key!==key) {
+      if (promptView) inputDrafts.set(promptView.key,promptField.value);
+      promptField.value=inputDrafts.get(key) || '';
+    }
+    promptView={key,screen,native};
+    promptForm.hidden=false;
+    promptField.rows=4;
+    if (!native) promptField.placeholder=hint || 'Ask about this screen or suggest a change…';
+    byId('view-answer').textContent=responses.get(key) || '';
   }
+  promptForm.addEventListener('submit',async event=>{
+    if (!promptView || promptView.native) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    const {key,screen}=promptView;
+    const message=promptField.value.trim();
+    if (!message || requesting || pendingPrompts.has(key)) return;
+    const reply=text=>{
+      responses.set(key,text);
+      if (promptView?.key===key) byId('view-answer').textContent=text;
+    };
+    if (screen==='report:mockup' && window.reportModels.command?.(message)) {
+      responses.delete(key);
+      return;
+    }
+    if (!accessField.value) {reply('Enter your AI access code in Project settings. Your message is still here.');return;}
+    const fields=[...pendingArea.querySelectorAll('textarea,select,input:not([type=password])')]
+      .filter(n=>n.getClientRects().length && (!['checkbox','radio'].includes(n.type)||n.checked))
+      .map(n=>[n.closest('label')?.firstChild?.textContent?.trim() || n.placeholder || n.type,n.value])
+      .slice(0,80);
+    const context={screen, useCase:showUseCaseDiagram ? null : useCaseName(selectedProblem()),
+      visibleText:pendingArea.innerText.slice(0,24000), fields:JSON.stringify(fields).slice(0,16000),
+      previousReply:responses.get(key)?.slice(0,3000)};
+    pendingPrompts.add(key);
+    reply('Athena is reviewing this screen…');
+    promptField.value='';
+    try {
+      const response=await fetch('/api/diagnostic',{method:'POST',
+        headers:{'Content-Type':'application/json','X-Athena-Access-Code':accessField.value},
+        body:JSON.stringify({phase:'screen-guidance',message,context})});
+      const result=await response.json();
+      if (!response.ok || !result.reply?.trim()) throw Error(result.error || 'No reply received. Please retry.');
+      reply(result.reply);
+    } catch (error) {
+      reply(error.message);
+      if (promptView?.key===key) {if (!promptField.value) promptField.value=message;}
+      else if (!inputDrafts.get(key)) inputDrafts.set(key,message);
+    } finally {pendingPrompts.delete(key);}
+  },true);
 
   function useCaseName(item) {
     if (!item) return 'Use case';
@@ -223,6 +276,8 @@
 
   function resetProject() {
     inputDrafts.clear();
+    responses.clear();
+    promptView=null;
     editingWorkflow = false;
     relatedView = 'workflow';
     modelStatus = '';
@@ -402,9 +457,7 @@
   }
 
   function enterCapability(capability) {
-    inputDrafts.set(draftKey(), promptField.value);
     activeArea = 'capability';
-    promptField.value = inputDrafts.get(draftKey()) ?? '';
     banner.textContent = '';
     renderDiagnostic();
     window.athenaCanvas?.focusCapability(capability.id);
@@ -462,7 +515,6 @@
       root: rootForm.hidden ? diagnosticState.root : currentRoot(),
       draft: currentDraft()
     })) return;
-    inputDrafts.set(draftKey(), promptField.value);
     activeArea = 'problem';
     showUseCaseDiagram = true;
     useCaseCapabilityId = capabilityId;
@@ -2775,6 +2827,7 @@
       intake.textContent = 'What questions should this report answer? Choose the relevant categories, then keep the questions that matter.';
       window.renderReportingCase(pendingArea, state.reporting, {
         name: useCaseName(item), id:item.id, capability:parent?.name || '',
+        prompt: screen=>showPrompt('report:'+screen,false,screen==='mockup'?'Show this as a pie chart…':'Ask about this reporting step…'),
         pendingStories: item.state.manualStories ?? [],
         save: reporting => {
           if (selectedProblem()?.id !== item.id) return false;
@@ -2799,7 +2852,7 @@
             labels[8]='User Stories finalised';
             intake.textContent='Your User Stories are saved. You can review deferred questions in the summary.';
           }
-          if (!byId('chart-prompt').hidden) intake.textContent = 'Ask for a bar chart, line chart, pie chart or table. Include a story ID to change just one panel.';
+          if (promptView?.screen==='report:mockup') intake.textContent = 'Ask for a bar chart, line chart, pie chart or table. Include a story ID to change just one panel.';
           progress(labels, step);
           for (const [label,done] of models) {
             const row = element('li');
@@ -2845,7 +2898,6 @@
     if (!confirm('Delete “' + useCaseName(item) + '” and its saved work from ' + activeProject().name + '? This cannot be undone.')) return;
     const remaining = problemItems().filter(other => other.id !== item.id);
     if (!saveItems(remaining, remaining[0]?.id ?? null)) return;
-    inputDrafts.delete('problem:' + item.id);
     promptField.value = '';
     useCaseCapabilityId = parent?.id ?? null;
     showUseCaseDiagram = true;
@@ -2876,8 +2928,10 @@
     if (isProblem) renderTasks(state);
     if (isCapability) renderCapabilityTasks();
     capabilityWorkspace.hidden = !isCapability;
-    byId('chart-prompt').hidden = true;
-    promptForm.hidden = !isProblem && !isCapability;
+    if (!specialist || selectedProblem()?.type!=='Reporting') {
+      const screen=isCapability?'capability':isUseCaseDiagram?'diagram':specialist?'non-functional':relatedView;
+      showPrompt(screen,isProblem || isCapability);
+    }
     pendingArea.hidden = !isPending;
     resize?.disconnect();
     if (isCapability) {
@@ -3210,13 +3264,11 @@
   function selectProblem(id) {
     const items = problemItems();
     if (requesting || (!showUseCaseDiagram && relatedView === 'workflow' && selectedProblem()?.id === id) || !items.some(item => item.id === id)) return;
-    inputDrafts.set(draftKey(), promptField.value);
     const namedItems = items.map(item => item.id === id ? { ...item, useCaseName: useCaseName(item) } : item);
     if (!saveItems(namedItems, id)) { renderItems(true); return; }
     showUseCaseDiagram = false;
     relatedView = 'workflow';
     modelStatus = '';
-    promptField.value = inputDrafts.get(draftKey()) ?? '';
     banner.textContent = '';
     triageOpen = !!problemState().triage && !currentExpansion(problemState());
     render();
@@ -3242,7 +3294,6 @@
       nameError.textContent = name ? 'A use case already has that name.' : 'Enter a name.';
       return;
     }
-    inputDrafts.set(draftKey(), promptField.value);
     const id = crypto.randomUUID();
     const state = { ...emptyProblem, turns: [] };
     const parent = diagramParent();
@@ -3254,7 +3305,6 @@
     nameDialog.close();
     relatedView = 'workflow';
     showUseCaseDiagram = false;
-    promptField.value = '';
     banner.textContent = '';
     triageOpen = false;
     render();
@@ -3269,13 +3319,11 @@
         root: rootForm.hidden ? diagnosticState.root : currentRoot(),
         draft: currentDraft()
       })) return;
-      if (activeArea) inputDrafts.set(draftKey(), promptField.value);
       activeArea = button.dataset.area;
       relatedView = 'workflow';
       modelStatus = '';
       showUseCaseDiagram = activeArea === 'problem';
       useCaseCapabilityId = null;
-      promptField.value = inputDrafts.get(draftKey()) ?? '';
       banner.textContent = '';
       renderDiagnostic();
       if (activeArea === 'capability') renderOverview();
