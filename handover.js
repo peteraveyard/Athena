@@ -110,6 +110,8 @@ section{margin:16px 0}h2,h3,h4,p{margin:0 0 10px}button,input{font:inherit}
       'Acceptance criteria: ' + (acceptanceApproved ? 'Approved' : 'Pending'),
       'Impact assessment: ' + (impactApproved ? 'Approved' : 'Pending')
     ]));
+    if (state.manualStories?.length) section('Manually added User Stories', bullets(state.manualStories.map(s =>
+      s.id+' · As the '+s.actor+', I want '+s.need+', so that I '+s.benefit)));
     section('Impact assessment checklist', bullets(assessment.map(item => item.title + ' — ' +
       (item.status === 'not-applicable' ? 'Not applicable' : item.status === 'approved' ? 'Approved' : 'Pending') +
       (item.available ? '' : ' · No saved model'))));

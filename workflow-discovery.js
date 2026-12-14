@@ -79,7 +79,111 @@
       item.state.capabilityAssignment?.id === useCaseCapabilityId);
   }
 
+  function manualStories(item) {
+    const state = item.state;
+    return state.reporting?.requirements?.stories.filter(s=>s.manual) ?? state.manualStories ?? [];
+  }
+
+  const storyDialog = byId('story-dialog');
+  function showStories() {
+    const item = selectedProblem();
+    if (!item || showUseCaseDiagram) return;
+    storyDialog.replaceChildren();
+    storyDialog.append(element('h2','User Stories · '+useCaseName(item)));
+    const rows = item.state.reporting?.requirements?.stories ?? manualStories(item);
+    for (const story of rows) {
+      const card = element('article');
+      card.append(element('strong',story.id+(story.manual?' · Manual':'')+(story.include===false?' · Excluded':'')),
+        element('p','As the '+story.actor+', I want '+story.need+', so that I '+story.benefit));
+      if (story.manual) {
+        const edit = element('button','Edit');
+        edit.onclick = ()=>editManualStory(story);
+        card.append(edit);
+      }
+      storyDialog.append(card);
+    }
+    const close = element('button','Close');
+    close.onclick = ()=>storyDialog.close();
+    storyDialog.append(close);
+    if (!storyDialog.open) storyDialog.showModal();
+  }
+  function editManualStory(previous) {
+    const item = selectedProblem();
+    if (!item || showUseCaseDiagram || requesting) return;
+    const report = item.state.reporting;
+    const draft = report?.requirements;
+    storyDialog.replaceChildren();
+    const form = element('form');
+    storyDialog.append(form);
+    form.append(element('h2',previous?'Edit User Story':'Add User Story'),element('p',useCaseName(item)));
+    const roles = (report?.actors || '').split(/[\n,;]+/).map(x=>x.trim()).filter(Boolean);
+    const fields = {};
+    for (const [key,title,hint] of [['actor','As the','Restaurant Manager'],['need','I want','to see monthly covers by waiter'],['benefit','So that I','can plan staffing levels']]) {
+      const label = element('label',title);
+      const box = element(key==='actor'?'input':'textarea');
+      box.required = true;
+      box.placeholder = hint;
+      box.value = previous?.[key] ?? (key==='actor' && roles.length===1 ? roles[0] : '');
+      box.oninput = ()=>box.setCustomValidity(box.value.trim()?'':'Enter a value.');
+      fields[key] = box;
+      label.append(box);
+      form.append(label);
+    }
+    if (draft?.approval) form.append(element('p','Saving starts a new draft. The finalised revision stays in history.'));
+    const error = element('p');
+    error.setAttribute('role','alert');
+    const cancel = element('button','Cancel');
+    cancel.type = 'button';
+    cancel.onclick = ()=>storyDialog.close();
+    const submit = element('button','Save User Story','primary');
+    submit.type = 'submit';
+    form.append(error,cancel,submit);
+    form.onsubmit = event=>{
+      event.preventDefault();
+      const current = selectedProblem();
+      if (current?.id!==item.id || requesting || document.querySelector('#reports form[inert]')) {
+        error.textContent='Wait for the current request to finish and reopen this editor.';
+        return;
+      }
+      const values = Object.fromEntries(Object.entries(fields).map(([key,box])=>[key,box.value.trim()]));
+      if (Object.values(values).some(v=>!v)) {error.textContent='Complete all three fields.';return;}
+      const next = structuredClone(current.state);
+      const requirements = next.reporting?.requirements;
+      const stories = requirements?.stories ?? (next.manualStories ??= []);
+      if (previous) {
+        const target = stories.find(s=>s.id===previous.id && s.manual);
+        if (!target) {error.textContent='This story has changed. Reopen the editor.';return;}
+        if (Object.keys(values).every(k=>values[k]===target[k])) {storyDialog.close();return;}
+        Object.assign(target,values);
+      } else {
+        const id = 'US-'+String((next.manualSerial || 0)+1).padStart(3,'0');
+        next.manualSerial = (next.manualSerial || 0)+1;
+        stories.push({id,...values,manual:true,include:true,rules:[],sources:[],inference:''});
+      }
+      if (requirements) {
+        delete requirements.approval;
+        delete requirements.approver;
+        requirements.editingRevision = true;
+        if (['stories','rules','approval','summary'].includes(next.reporting.page)) next.reporting.page='stories';
+      }
+      if (!saveProblem(next)) {error.textContent='Could not save the story. Please retry.';return;}
+      storyDialog.close();
+      render();
+      banner.textContent = previous?'User Story updated.':'User Story added to '+useCaseName(item)+'.';
+    };
+    if (!storyDialog.open) storyDialog.showModal();
+    fields.actor.focus();
+  }
+  byId('add-story').onclick = ()=>editManualStory();
+  byId('view-stories').onclick = showStories;
+
   function renderItems(isProblem) {
+    const active = isProblem && !showUseCaseDiagram && selectedProblem();
+    const count = active ? (active.state.reporting?.requirements?.stories ?? manualStories(active)).length : 0;
+    byId('add-story').hidden = !active;
+    byId('add-story').disabled = requesting;
+    byId('view-stories').hidden = !count;
+    byId('view-stories').textContent = 'User Stories ('+count+')';
     byId('reporting-open').hidden = !diagnosticState.reporting;
     byId('case-delete').hidden = !isProblem || showUseCaseDiagram || !selectedProblem();
     itemRow.hidden = !isProblem;
@@ -2670,7 +2774,15 @@
       intake.textContent = 'What questions should this report answer? Choose the relevant categories, then keep the questions that matter.';
       window.renderReportingCase(pendingArea, state.reporting, {
         name: useCaseName(item),
-        save: reporting => selectedProblem()?.id === item.id && saveProblem({ ...problemState(), reporting }),
+        pendingStories: item.state.manualStories ?? [],
+        save: reporting => {
+          if (selectedProblem()?.id !== item.id) return false;
+          const next = {...problemState(),reporting};
+          if (reporting.requirements) delete next.manualStories;
+          const saved = saveProblem(next);
+          if (saved) renderItems(true);
+          return saved;
+        },
         tasks: (step,open,finalised,deferred) => {
           const labels = ['Establish reporting context','Select categories','Triage business questions','Define data and availability','Choose formats and devices','Review catalogue','Generate reporting User Stories','Resolve business rules','Approve reporting requirements'];
           intake.textContent = step === 0 ? 'Who will use this report and what decisions will it support?' :

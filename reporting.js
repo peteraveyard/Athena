@@ -301,6 +301,7 @@
       (input.presentation.notes ? '\nPR-003 · '+input.presentation.notes : ''));
   }
   function sourceLabel(story,input) {
+    if (story.manual) return 'Source · Added manually to this use case';
     return story.sources.length ? story.sources.map(id=>{
       const q = input.questions.find(x=>x.id===id);
       return q ? q.category+' '+id.split('-').at(-1)+' · '+q.question+'\n'+q.data+' · '+q.availability : id;
@@ -322,7 +323,7 @@
       const response = await fetch('/api/diagnostic',{
         method:'POST',headers:{'Content-Type':'application/json','X-Athena-Access-Code':code},
         body:JSON.stringify({phase:'report-stories',message:'Generate reporting User Stories.',
-          context:{...input, previous:old?.stories || []}})
+          context:{...input, previous:old?.stories.filter(s=>!s.manual) || []}})
       });
       const result = await response.json();
       if (!host.isConnected || host!==dialog || !form.isConnected || original!==state) return;
@@ -334,7 +335,7 @@
           input.questions.some(q=>!result.stories.some(s=>s.sources.includes(q.id)))) {
         throw Error('Some actors or question links were missing. Please retry generation.');
       }
-      if (old && old.stories.some(row=>!result.stories.some(s=>s.previousId===row.id)) &&
+      if (old && old.stories.some(row=>!row.manual && !result.stories.some(s=>s.previousId===row.id)) &&
           !confirm('The revision omits or combines earlier stories. Keep the previous draft in history and continue?')) {
         message.textContent='Current draft retained.';
         return;
@@ -342,7 +343,7 @@
       let serial = state.rrSerial || 0;
       const used = new Set();
       const stories = result.stories.map(s=>{
-        const prior = old?.stories.find(row=>row.id===s.previousId && !used.has(row.id));
+        const prior = old?.stories.find(row=>!row.manual && row.id===s.previousId && !used.has(row.id));
         const id = prior?.id || 'RR-'+String(++serial).padStart(3,'0');
         used.add(id);
         const rules = (prior?.rules || []).filter(r=>r.answer?.trim()).map(r=>({...r}));
@@ -355,7 +356,8 @@
       });
       if (old && !old.approval) state.previousDraft = structuredClone(old);
       state.rrSerial = serial;
-      state.requirements = {input, stories};
+      const manual = old ? old.stories.filter(s=>s.manual) : context.pendingStories;
+      state.requirements = {input, stories:[...stories,...structuredClone(manual)]};
       go('stories');
     } catch (error) {
       message.textContent = error.message || 'Generation failed. Please retry.';
@@ -463,7 +465,7 @@
         el(card,'small',sourceLabel(s,input));
         if (!s.include) continue;
         const actor = el(el(card,'label','As the'),'select');
-        input.actors.forEach(role=>actor.add(new Option(role,role)));
+        new Set([...input.actors,s.actor]).forEach(role=>actor.add(new Option(role,role)));
         actor.value = s.actor;
         actor.onchange = ()=>{s.actor=actor.value;save();};
         for (const [key,label] of [['need','I want'],['benefit','So that I']]) {
