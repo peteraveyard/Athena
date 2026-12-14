@@ -4,6 +4,16 @@
   const css = `
     .rm{font:15px/1.5 system-ui;color:#172239;overflow-wrap:anywhere}
     .rm *{box-sizing:border-box}
+    .rm .ac-card{margin:10px 0}
+    .rm .ac-card small{display:block;margin-bottom:8px}
+    .rm .ac-line{display:grid;grid-template-columns:64px 1fr;margin:5px 0}
+    .rm .ac-line b{color:#5638a0}
+    .ac-editor{width:min(720px,94vw);max-height:90vh;border:0;border-radius:12px;padding:20px}
+    .ac-editor::backdrop{background:#15223c99}
+    .ac-editor fieldset{border:1px solid #dce0eb;border-radius:8px;margin-bottom:12px}
+    .ac-editor label{display:block;margin:6px 0}
+    .ac-editor textarea,.ac-editor input[type=text]{width:100%;padding:8px;display:block;font:inherit}
+    .ac-editor input[type=checkbox]{width:auto}
     .rm .frame{padding:20px;background:#f2f5fa;border:1px solid #d8dfed;border-radius:12px;margin:12px 0}
     .rm .heading{background:#172943;color:white;padding:18px;border-radius:9px}
     .rm .heading strong{display:block;font-size:21px}
@@ -60,7 +70,8 @@
     const m=models(state,current);
     return [['Generate report mockup',!!m?.mockup || m?.review.mockup==='Not applicable'],
       ['Generate information model',!!m?.info || m?.review.info==='Not applicable'],
-      ['Approve impact assessment',!!m?.approved]];
+      ['Approve acceptance criteria',!!m?.criteria?.approved],
+      ['Approve impact assessment',!!m?.approved && !!m.criteria?.approved]];
   }
   function storyLine(s) {
     return 'As the '+s.actor+', I want '+s.need.trim().replace(/[.,]$/,'')+', so that I '+s.benefit.trim().replace(/\.$/,'')+'.';
@@ -253,6 +264,125 @@
       questions.forEach(q=>node(group,'p',q));
     }
   }
+  const clauses=['given','when','then'];
+  function storyCards(host,draft) {
+    node(host,'h3','User Stories');
+    for (const story of selections(draft)) {
+      const card=node(host,'div','','tile ac-card');
+      node(card,'strong',story.id+' · '+story.actor);
+      node(card,'div',storyLine(story));
+    }
+    const p=draft.input.presentation;
+    node(host,'p','Presentation · '+[...p.formats,...p.devices,p.notes].filter(Boolean).join(' · '));
+  }
+  function showCriteria(host,criteria) {
+    node(host,'h3','Acceptance criteria');
+    if (!criteria) {
+      node(host,'p','This earlier assessment does not include acceptance criteria.');
+      return;
+    }
+    node(host,'small',criteria.approved?'Approved · '+new Date(criteria.approved).toLocaleString('en-GB'):'Draft · Review the proposed outcomes before approval.');
+    for (const item of criteria.items) {
+      const card=node(host,'div','','tile ac-card');
+      node(card,'strong',item.id+' · '+item.title);
+      node(card,'small','Linked stories · '+item.storyIds.join(', '));
+      for (const key of clauses) {
+        const line=node(card,'div','','ac-line');
+        node(line,'b',key[0].toUpperCase()+key.slice(1));
+        node(line,'span',item[key]);
+      }
+    }
+  }
+  function normaliseCriteria(data,stories) {
+    const ids=stories.map(s=>s.id);
+    if (!data.goal || !Array.isArray(data.scenarios) || data.scenarios.length>3)
+      throw Error('Athena could not prepare valid acceptance criteria. Please retry.');
+    return [data.goal,...data.scenarios].map((row,i)=>{
+      const storyIds=i?[...new Set(row.storyIds || [])]:ids;
+      if (!storyIds.length || storyIds.some(id=>!ids.includes(id)) ||
+          (i && !row.title?.trim()) || clauses.some(k=>typeof row[k]!=='string'||!row[k].trim())) {
+        throw Error('A criterion is incomplete or refers to an unknown story. Please retry.');
+      }
+      return {id:'AC-00'+(i+1),title:i?row.title.trim():'Use case goal',storyIds,
+        ...Object.fromEntries(clauses.map(k=>[k,row[k].trim()]))};
+    });
+  }
+  function editCriteria(criteria,stories,commit) {
+    const editor=node(document.body,'dialog','','rm ac-editor');
+    editor.setAttribute('aria-label','Edit acceptance criteria');
+    editor.onclose=()=>editor.remove();
+    const form=node(editor,'form');
+    node(form,'h2','Edit acceptance criteria');
+    const rows=node(form,'div');
+    const warning=node(form,'p');
+    warning.setAttribute('role','alert');
+    const buttons=node(form,'div','','actionrow');
+    const add=action(buttons,'Add scenario',()=>append({title:'',storyIds:[],given:'',when:'',then:''},false));
+    action(buttons,'Cancel',()=>editor.close());
+    node(buttons,'button','Save criteria','primary').type='submit';
+    function append(item,goal) {
+      const group=node(rows,'fieldset');
+      node(group,'legend',goal?'Use case goal':'Scenario');
+      if (!goal) {
+        const title=node(node(group,'label','Scenario title'),'input');
+        title.type='text';title.value=item.title;title.required=true;
+        for (const s of stories) {
+          const label=node(group,'label');
+          const box=node(label,'input');
+          box.type='checkbox';box.value=s.id;box.checked=item.storyIds.includes(s.id);
+          label.append(' '+s.id+' · '+s.need);
+        }
+      }
+      for (const k of clauses) {
+        const field=node(node(group,'label',k[0].toUpperCase()+k.slice(1)),'textarea');
+        field.name=k;field.required=true;field.value=item[k];field.rows=2;
+      }
+      if (!goal) action(group,'Remove scenario',()=>{group.remove();add.disabled=false;});
+      add.disabled=rows.children.length>=4;
+    }
+    (criteria?.items || [{given:'',when:'',then:''}]).forEach((item,i)=>append(item,!i));
+    form.onsubmit=e=>{
+      e.preventDefault();
+      const [goal,...scenarios]=[...rows.children].map(group=>({
+        title:group.querySelector('input[type=text]')?.value,
+        storyIds:[...group.querySelectorAll('input:checked')].map(box=>box.value),
+        ...Object.fromEntries([...group.querySelectorAll('textarea')].map(box=>[box.name,box.value.trim()]))
+      }));
+      try {
+        const items=normaliseCriteria({goal,scenarios},stories);
+        if (JSON.stringify(items)===JSON.stringify(criteria?.items) || commit({criteria:{items}})) editor.close();
+      } catch {warning.textContent='Complete each clause and link each scenario to at least one story.';}
+    };
+    editor.showModal();
+  }
+  function acceptance(panel,draft,m,commit,code) {
+    const stories=selections(draft);
+    showCriteria(panel,m.criteria);
+    const feedback=node(panel,'p');
+    feedback.setAttribute('role','status');
+    const controls=node(panel,'div','','actionrow');
+    const generate=action(controls,m.criteria?'Regenerate acceptance criteria':'Generate acceptance criteria',async()=>{
+      if (!code()) {feedback.textContent='Enter your AI access code in Project settings or write the criteria manually.';return;}
+      if (m.criteria && !confirm('Replace the current criteria with a new draft for review?')) return;
+      generate.disabled=true;
+      feedback.textContent='Drafting the goal and priority scenarios…';
+      try {
+        const response=await fetch('/api/diagnostic',{method:'POST',headers:{'Content-Type':'application/json','X-Athena-Access-Code':code()},
+          body:JSON.stringify({phase:'report-criteria',message:'Draft reporting acceptance criteria.',context:{
+            ...draft.input,questions:draft.input.questions.filter(q=>stories.some(s=>s.sources.includes(q.id))),stories,
+            proposedOutputs:m.review.info==='Not applicable'?[]:m.info?.outputs || []
+          }})});
+        const data=await response.json();
+        if (!panel.isConnected) return;
+        if (!response.ok) throw Error(data.error || 'Could not generate acceptance criteria.');
+        commit({criteria:{items:normaliseCriteria(data,stories)}});
+      } catch(e) {feedback.textContent=e.message;}
+      finally {generate.disabled=false;}
+    },!m.criteria);
+    action(controls,m.criteria?'Edit criteria':'Write criteria manually',()=>editCriteria(m.criteria,stories,commit));
+    if (m.criteria && !m.criteria.approved)
+      action(controls,'Approve acceptance criteria',()=>commit({criteria:{...m.criteria,approved:new Date().toISOString()}}),true);
+  }
   function exportReport(ctx,draft,m) {
     const files=new Map();
     const report=document.createElement('main');
@@ -260,12 +390,14 @@
     node(report,'h1',ctx.name);
     node(report,'p',[ctx.capability,'Revision '+draft.approval.revision,'Impact assessment approved '+m.approved].filter(Boolean).join(' · '));
     node(report,'p',draft.input.purpose+' · '+draft.input.decisions);
+    storyCards(report,draft);
+    showCriteria(report,m.criteria);
+    node(report,'h3','Business rules');
     for (const s of selections(draft)) {
-      node(report,'h3',s.id);node(report,'p',storyLine(s));
-      for (const r of s.rules) if (r.answer?.trim()) node(report,'p',r.question+' '+r.answer);
+      for (const r of s.rules) if (r.answer?.trim()) node(report,'p',s.id+' · '+r.question+' '+r.answer);
     }
     const p=draft.input.presentation;
-    node(report,'p',[...p.formats,...p.devices,p.notes].filter(Boolean).join(' · '));
+
     assessment(report,draft,m.info?.fields || []);
     for (const k of ['mockup','info']) {
       node(report,'h2',tabs[k]+' · '+m.review[k]);
@@ -450,10 +582,8 @@
         node(panel,'p','Finalise the User Stories before approving this assessment.');
         action(panel,'Review User Stories',()=>visit('stories'));
       }
-      const details=node(panel,'details');
-      node(details,'summary','User Stories and presentation requirements');
-      stories.forEach(s=>node(details,'p',s.id+' · '+storyLine(s)));
-      node(details,'p',[...presentation.formats,...presentation.devices,presentation.notes].filter(Boolean).join(' · '));
+      storyCards(panel,draft);
+      acceptance(panel,draft,m,commit,code);
       assessment(panel,draft,m.info?.fields || []);
       node(panel,'h3','Review models');
       for (const key of ['mockup','info']) {
@@ -477,12 +607,17 @@
         }
       }
       const ready=draft.approval && ['mockup','info'].every(k=>m.review[k]==='Not applicable'||(m.review[k]==='Approved'&&m[k]));
-      if (m.approved && ready) {
+      if (m.approved && ready && !m.criteria) {
+        node(panel,'p','The previous assessment predates acceptance criteria. Adding them will reopen assessment approval and keep your model decisions.');
+        action(panel,'Export previous assessment',()=>exportReport(context,draft,m));
+      }
+      if (m.approved && ready && m.criteria?.approved) {
         node(panel,'p','Impact assessment approved · '+new Date(m.approved).toLocaleString('en-GB'));
         action(panel,'Export impact assessment',()=>exportReport(context,draft,m),true);
       } else {
+        if (!m.criteria?.approved) node(panel,'p','Review and approve the acceptance criteria to include them in this assessment.');
         if (!ready) node(panel,'p','Approve each required model or mark it Not applicable.');
-        action(panel,'Approve impact assessment',()=>commit({approved:new Date().toISOString()}),true).disabled=!ready;
+        action(panel,'Approve impact assessment',()=>commit({approved:new Date().toISOString()}),true).disabled=!ready || !m.criteria?.approved;
       }
     }
     return true;
