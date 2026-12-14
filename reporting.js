@@ -92,7 +92,111 @@
     };
     return control;
   }
-  const selected = () => guides.filter(([name]) => state.categories.includes(name));
+  // Original guide keys remain stable so saved question IDs survive renames.
+  function catalogue() {
+    return diagnosticState.reportCategories ?? guides.map(([id,hint])=>({id,name:id,hint}));
+  }
+  function categoryName(id) {
+    return catalogue().find(c=>c.id===id)?.name ?? id;
+  }
+  function linkedReports(id) {
+    const uses = report => report && (
+      report.categories?.includes(id) || report.custom?.[id]?.length ||
+      report.page === 'review:'+id ||
+      [...(report.dismissed || []), ...Object.keys(report.answers || {}),
+        ...Object.keys(report.wording || {})].some(key=>key.startsWith(id+'-'))
+    );
+    const matches = (diagnosticState.problemSituations || [])
+      .filter(item=>uses(item.state.reporting)).map(item=>item.useCaseName || item.name);
+    if (uses(diagnosticState.reporting)) matches.push('Earlier reporting draft');
+    if (uses(diagnosticState.problemSituation?.reporting)) matches.push('Earlier use case');
+    if (uses(state) && !matches.length) matches.push('Current report');
+    return matches;
+  }
+  function manageCategories() {
+    const panel = el(document.body,'dialog');
+    panel.id = 'category-manager';
+    panel.setAttribute('aria-label','Manage categories');
+    panel.style.cssText = 'width:min(650px,94vw);max-height:85dvh;padding:22px;border:0;border-radius:14px;color:#172239';
+    el(panel,'style',`
+      #category-manager::backdrop{background:#17223988}
+      #category-manager .cat-row{display:flex;align-items:center;gap:8px;padding:10px 0;border-bottom:1px solid #e0e4ee}
+      #category-manager .cat-row div{flex:1;min-width:0;overflow-wrap:anywhere}
+      #category-manager small{display:block;color:#546079;margin-top:4px}
+      #category-manager button{padding:8px 12px;border-radius:7px}
+      #category-manager button:disabled{opacity:.45;cursor:not-allowed}
+      #category-manager input{width:100%;padding:10px;margin:6px 0 12px;border:1px solid #bbc4d5;border-radius:6px}
+    `);
+    const content = el(panel,'div');
+    const error = el(panel,'p');
+    error.setAttribute('role','alert');
+    error.style.color = '#912d38';
+    function commit(next) {
+      if (!saveDiagnostic({...diagnosticState, reportCategories:next})) {
+        error.textContent = 'Could not save category changes. Please retry.';
+        return;
+      }
+      list();
+    }
+    function edit(category) {
+      content.replaceChildren();
+      error.textContent = '';
+      el(content,'h2',category ? 'Edit category' : 'Add category');
+      const form = el(content,'form');
+      const name = el(el(form,'label','Category name'),'input');
+      name.required = true;
+      name.maxLength = 100;
+      name.value = category?.name || '';
+      const hint = el(el(form,'label','Guiding question (optional)'),'input');
+      hint.value = category?.hint || '';
+      hint.maxLength = 240;
+      if (!category) el(form,'p','Add stakeholder questions when you review this category in each report.');
+      const actions = el(form,'div','','actions');
+      button(actions,'Cancel',list);
+      el(actions,'button','Save category','primary').type = 'submit';
+      form.onsubmit = event=>{
+        event.preventDefault();
+        const value = name.value.trim().replace(/\s+/g,' ');
+        if (!value || catalogue().some(c=>c.id!==category?.id && c.name.toLowerCase()===value.toLowerCase())) {
+          error.textContent = value ? 'That category name is already in use.' : 'Enter a category name.';
+          name.focus();
+          return;
+        }
+        const updated = {id:category?.id || crypto.randomUUID(),name:value,hint:hint.value.trim()};
+        commit(category ? catalogue().map(c=>c.id===updated.id ? updated : c) : [...catalogue(),updated]);
+      };
+      panel.scrollTop = 0;
+      name.focus();
+    }
+    function list() {
+      content.replaceChildren();
+      error.textContent = '';
+      const top = el(content,'div','','cat-row');
+      el(top,'div','Manage categories · '+activeProject().name);
+      button(top,'Add category',()=>edit(null),'primary');
+      button(top,'Done',()=>panel.close());
+      el(content,'p','Changes apply to every report in this project. Categories with linked work can be renamed but cannot be deleted.');
+      for (const category of catalogue()) {
+        const row = el(content,'div','','cat-row');
+        const label = el(row,'div',category.name);
+        const links = linkedReports(category.id);
+        if (links.length) el(label,'small','Used by '+links.join(', '));
+        button(row,'Edit',()=>edit(category));
+        const remove = button(row,'Delete',()=>{
+          if (linkedReports(category.id).length) return;
+          if (confirm('Delete “'+category.name+'” from this project?')) {
+            commit(catalogue().filter(c=>c.id!==category.id));
+          }
+        });
+        remove.disabled = !!links.length;
+      }
+    }
+    panel.onclose = ()=>{panel.remove();render();};
+    list();
+    panel.showModal();
+  }
+  const selected = () => catalogue().filter(c=>state.categories.includes(c.id))
+    .map(c=>guides.find(([key])=>key===c.id) || [c.id,c.hint]);
   function questions([name,,...prompts]) {
     return [...prompts,...(state.custom[name] || [])].map((text,i) => ({
       id:name+'-'+(i+1), text:state.wording?.[name+'-'+(i+1)] ?? text, name
@@ -185,23 +289,24 @@
       el(body,'p','Tick the categories to explore. You can return to change your selection.');
       const grid = el(body,'div','','grid');
       next.disabled = !selected().length;
-      guides.forEach(([name,hint])=>pick(grid,name,hint,state.categories.includes(name),on=>{
+      catalogue().forEach(({id:name,hint})=>pick(grid,categoryName(name),hint,state.categories.includes(name),on=>{
         toggle(state.categories,name,on);
         next.disabled = !selected().length;
       }));
+      button(body,'Manage categories',manageCategories);
       next.textContent = 'Review questions';
     } else if (page.startsWith('review:')) {
       const guide = selected().find(([name])=>page==='review:'+name);
       const name = guide[0];
-      step.textContent = '2 of 4 · Review category '+(selected().indexOf(guide)+1)+' of '+selected().length;
-      title.textContent = name;
-      el(body,'p',name === 'Other' ? 'Add your own questions, one at a time. Untick any you decide to leave out.' : 'Untick questions that do not apply. Only the questions left ticked will be taken forward.');
+      step.textContent = '2 of 4 · Review category '+(selected().findIndex(g=>g[0]===name)+1)+' of '+selected().length;
+      title.textContent = categoryName(name);
+      el(body,'p',guide.length === 2 ? 'Add your own questions, one at a time. Untick any you decide to leave out.' : 'Untick questions that do not apply. Only the questions left ticked will be taken forward.');
       const list = el(body,'div','','grid');
       list.style.gridTemplateColumns = '1fr';
-      const last = guide === selected().at(-1);
+      const last = name === selected().at(-1)[0];
       function count() {
         next.disabled = last && !retained().length;
-        next.textContent = name === 'Other' && !questions(guide).length && retained().length ? 'Skip Other' : last ? 'Answer questions ('+retained().length+')' : 'Next category';
+        next.textContent = guide.length === 2 && !questions(guide).length && retained().length ? 'Skip category' : last ? 'Answer questions ('+retained().length+')' : 'Next category';
       }
       questions(guide).forEach(q=>{
         const row = el(list,'div');
@@ -228,7 +333,7 @@
     } else if (page.startsWith('answer:')) {
       const all = retained();
       const q = all.find(q=>page==='answer:'+q.id);
-      step.textContent = '3 of 4 · '+q.name+' · Question '+(all.indexOf(q)+1)+' of '+all.length;
+      step.textContent = '3 of 4 · '+categoryName(q.name)+' · Question '+(all.indexOf(q)+1)+' of '+all.length;
       title.textContent = q.text;
       button(body,'Edit question',()=>editQuestion(q,title));
       const a = state.answers[q.id] ??= {};
@@ -260,7 +365,7 @@
       for (const q of retained()) {
         const a = state.answers[q.id] || {};
         const card = el(body,'article');
-        el(card,'small',q.id);
+        el(card,'small',categoryName(q.name)+' · '+q.id.split('-').at(-1));
         el(card,'h3',q.text);
         el(card,'p',a.answer);
         el(card,'p','Data · '+a.data+'\nAvailability · '+a.availability+'\nSource or capture · '+a.source+'\nOwner · '+a.owner);
