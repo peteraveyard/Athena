@@ -65,6 +65,7 @@
   function save() {
     dirty = context ? !context.save(structuredClone(state)) : !saveDiagnostic({...diagnosticState, reporting: structuredClone(state)});
     status.textContent = dirty ? 'Save failed. Retry before closing.' : 'Saved to project';
+    if (!dirty && context) refreshTasks();
     return !dirty;
   }
   function pick(parent, title, hint, checked, change) {
@@ -495,6 +496,21 @@
       next.disabled = !state.formats.length || !state.devices.length;
     }));
   }
+  function refreshTasks() {
+    if (!context) return;
+    const stages = ['context','categories','review','answer','presentation','summary','stories','rules','approval'];
+    let step = stages.indexOf(page.split(':')[0]);
+    const draft = currentDraftMatches() ? state.requirements : null;
+    const approval = draft?.approval;
+    const open = draft ? openRules(draft).length : 0;
+    if (approval) {
+      step = stages.length;
+    } else if (draft) {
+      // Generated stories prove that catalogue review and generation have already happened.
+      step = open ? 7 : 8;
+    }
+    context.tasks(step,open,approval?.scope==='stories-only');
+  }
   function render() {
     page = pages().includes(state.page) ? state.page : 'categories';
     if (context && !ready() && page!=='context') {
@@ -505,7 +521,7 @@
     if (advanced && !currentDraftMatches()) page='summary';
     if (advanced && currentDraftMatches() && state.requirements.approval) page='approval';
     const approved = page==='approval' && state.requirements?.approval;
-    if (context) context.tasks(approved ? 9 : ['context','categories','review','answer','presentation','summary','stories','rules','approval'].indexOf(page.split(':')[0]), page==='approval' ? openRules(state.requirements).length : 0, approved?.scope==='stories-only');
+    refreshTasks();
     dialog.replaceChildren();
     const form = el(dialog,'form');
     const top = el(form,'div','','bar');

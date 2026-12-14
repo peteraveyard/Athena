@@ -2680,12 +2680,13 @@
             labels[7] = 'Business rules · '+open+' open';
             labels[8] = 'Finalise User Stories';
           }
+          if (step===labels.length && !finalised) intake.textContent='Reporting requirements approved for this revision.';
           if (finalised) {
             labels[8]='User Stories finalised';
             intake.textContent='Your User Stories are saved. You can return to any outstanding questions later.';
           }
           progress(labels, step);
-          if (open) {
+          if (open && step===labels.length) {
             const row = tasks.children[7];
             row.dataset.status='pending';
             row.firstChild.textContent='○';
