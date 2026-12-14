@@ -19,10 +19,13 @@
     ['Customer behaviour','How do customers interact with us?', 'How many customers are new or returning?', 'How frequently do customers return?', 'Which channels do customers use?', 'Where do customers abandon the process?'],
     ['Other','What else do stakeholders need to know?']
   ];
-  const dialog = document.createElement('dialog');
+  let dialog;
+  function createContainer(tag) {
+  dialog = document.createElement(tag);
   dialog.id = 'reports';
   dialog.setAttribute('aria-labelledby','report-heading');
-  document.body.append(dialog);
+  return dialog;
+  }
   const style = document.createElement('style');
   style.textContent = `
     #reports{width:min(860px,95vw);max-height:90dvh;border:0;border-radius:16px;padding:0;color:#172239;background:#f6f7fb}
@@ -45,7 +48,7 @@
     #reports article{padding:14px;background:white;margin-bottom:10px;border-radius:8px}
   `;
   document.head.append(style);
-  let state, page, status, body, next, dirty;
+  let state, page, status, body, next, dirty, context;
   function el(parent, tag, text='', cls='') {
     const node = document.createElement(tag);
     node.textContent = text;
@@ -60,7 +63,7 @@
     return b;
   }
   function save() {
-    dirty = !saveDiagnostic({...diagnosticState, reporting: structuredClone(state)});
+    dirty = context ? !context.save(structuredClone(state)) : !saveDiagnostic({...diagnosticState, reporting: structuredClone(state)});
     status.textContent = dirty ? 'Save failed. Retry before closing.' : 'Saved to project';
     return !dirty;
   }
@@ -118,11 +121,12 @@
   }
   function render() {
     page = pages().includes(state.page) ? state.page : 'categories';
+    if (context) context.tasks(['categories','review','answer','presentation','summary'].indexOf(page.split(':')[0]));
     dialog.replaceChildren();
     const form = el(dialog,'form');
     const top = el(form,'div','','bar');
     el(top,'strong','Reporting discovery · '+activeProject().name,'grow');
-    button(top,'Close',()=>{ if(save()) dialog.close(); });
+    if (!context) button(top,'Close',()=>{ if(save()) dialog.close(); });
     body = el(form,'section');
     const foot = el(form,'div','','bar');
     if (page !== 'categories') button(foot,'Back',()=>go(pages()[pages().indexOf(page)-1]));
@@ -131,7 +135,7 @@
     next.type = 'submit';
     form.onsubmit = e => {
       e.preventDefault();
-      if (page === 'summary') { if(save()) dialog.close(); return; }
+      if (page === 'summary') { if(save()) { if(context) context.done(); else dialog.close(); } return; }
       go(pages()[pages().indexOf(page)+1]);
     };
     const step = el(body,'small');
@@ -224,13 +228,34 @@
     title.focus();
     body.scrollTop = 0;
   }
-  dialog.oncancel = e=>{if(dirty && !save()) e.preventDefault();};
-  byId('reporting-open').onclick = () => {
-    state = structuredClone(diagnosticState.reporting || {
+  function start(saved) {
+    state = structuredClone(saved || {
       categories:[], dismissed:[], custom:{}, answers:{}, formats:[], devices:[], page:'categories'
     });
     dirty = false;
-    dialog.showModal();
     render();
+  }
+  window.renderReportingCase = (host, saved, handlers) => {
+    context = handlers;
+    host.append(createContainer('div'));
+    dialog.className = 'inline';
+    start(saved);
+  };
+  byId('reporting-open').onclick = () => {
+    const legacy = document.body.appendChild(document.createElement('dialog'));
+    legacy.style.cssText = 'padding:0;border:0;border-radius:16px';
+    const previous = { dialog, context, state, page, status, body, next, dirty };
+    context = null;
+    legacy.append(createContainer('div'));
+    dialog.id = 'legacy-reports';
+    const css = el(legacy,'style',style.textContent.replaceAll('#reports','#legacy-reports'));
+    dialog.close = () => legacy.close();
+    legacy.oncancel = e=>{if(dirty && !save()) e.preventDefault();};
+    legacy.onclose = () => {
+      legacy.remove();
+      ({dialog, context, state, page, status, body, next, dirty} = previous);
+    };
+    legacy.showModal();
+    start(diagnosticState.reporting);
   };
 })();

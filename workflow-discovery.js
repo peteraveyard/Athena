@@ -80,6 +80,8 @@
   }
 
   function renderItems(isProblem) {
+    byId('reporting-open').hidden = !diagnosticState.reporting;
+    byId('case-delete').hidden = !isProblem || showUseCaseDiagram || !selectedProblem();
     itemRow.hidden = !isProblem;
     if (!isProblem) return;
     const items = visibleCases();
@@ -372,11 +374,6 @@
     heading.tabIndex = -1;
     pendingArea.append(heading);
     const diagram = element('div', '', 'use-case-diagram');
-    if (capability && /reporting|monitor.*report/i.test(capability.name)) {
-      const report = element("button", "Open reporting discovery", "primary");
-      report.onclick = () => byId("reporting-open").click();
-      pendingArea.append(report);
-    }
     if (capability) diagram.append(element('div', capability.name, 'root'));
     if (items.length) {
       const cases = element('ul', '', capability ? 'use-case-nodes linked-use-cases' : 'use-case-nodes');
@@ -2651,13 +2648,82 @@
     return section;
   }
 
+  function specialistView(item) {
+    const state = item.state;
+    const parent = assignedCapability(state);
+    pendingArea.replaceChildren(element('h2', useCaseName(item)), element('p', item.type + ' · ' +
+      (parent ? 'Linked capability · ' + parent.name : 'No linked capability')));
+    intake.hidden = false;
+    const tasks = byId('workflow-task-list');
+    byId('workflow-tasks').hidden = false;
+    function progress(labels, current) {
+      tasks.replaceChildren();
+      labels.forEach((label, index) => {
+        const row = element('li');
+        row.dataset.status = index < current ? 'done' : index === current ? 'next' : 'pending';
+        row.append(element('span', index < current ? '✓' : '●', 'workflow-task-mark'), element('span', label));
+        if (index === current) row.append(element('small', 'Now'));
+        tasks.append(row);
+      });
+    }
+    if (item.type === 'Reporting') {
+      intake.textContent = 'What questions should this report answer? Choose the relevant categories, then keep the questions that matter.';
+      window.renderReportingCase(pendingArea, state.reporting, {
+        save: reporting => selectedProblem()?.id === item.id && saveProblem({ ...problemState(), reporting }),
+        tasks: step => progress(['Select categories','Triage business questions','Define data, availability and ownership','Choose formats and devices','Review catalogue'], step),
+        done: () => { showUseCaseDiagram = true; useCaseCapabilityId = parent?.id ?? null; render(); }
+      });
+      return;
+    }
+    intake.textContent = 'Which quality or constraint matters, under what conditions, and how will you verify it?';
+    const fields = ['Quality or constraint','Operating conditions and scope','Measurable target and units','How will it be verified?'];
+    const notes = element('div');
+    notes.id = 'special-notes';
+    const answers = [...(state.qualityNotes || [])];
+    const update = () => {
+      const gap = fields.findIndex((_, i) => !answers[i]?.trim());
+      progress(fields, gap < 0 ? fields.length : gap);
+    };
+    fields.forEach((field, i) => {
+      const label = element('label', field);
+      const box = element('textarea');
+      box.rows = 2;
+      box.value = answers[i] || '';
+      box.oninput = () => {
+        answers[i] = box.value;
+        if (saveProblem({ ...problemState(), qualityNotes: [...answers] })) update();
+      };
+      label.append(box);
+      notes.append(label);
+    });
+    pendingArea.append(notes);
+    update();
+  }
+
+  byId('case-delete').onclick = () => {
+    const item = selectedProblem();
+    if (!item || requesting || showUseCaseDiagram || activeArea !== 'problem') return;
+    const parent = assignedCapability(item.state);
+    if (!confirm('Delete “' + useCaseName(item) + '” and its saved work from ' + activeProject().name + '? This cannot be undone.')) return;
+    const remaining = problemItems().filter(other => other.id !== item.id);
+    if (!saveItems(remaining, remaining[0]?.id ?? null)) return;
+    inputDrafts.delete('problem:' + item.id);
+    promptField.value = '';
+    useCaseCapabilityId = parent?.id ?? null;
+    showUseCaseDiagram = true;
+    relatedView = 'workflow';
+    banner.textContent = '';
+    renderDiagnostic();
+  };
+
   function render() {
     const state = problemState();
     const isUseCaseDiagram = activeArea === 'problem' && showUseCaseDiagram;
     const hasDetail = activeArea === 'problem' && !isUseCaseDiagram;
     const isMockups = hasDetail && relatedView === 'mockup';
     const isRelatedModel = hasDetail && modelViews.includes(relatedView);
-    const isProblem = hasDetail && relatedView === 'workflow';
+    const specialist = hasDetail && ['Reporting', 'Non-functional'].includes(selectedProblem()?.type);
+    const isProblem = hasDetail && !specialist && relatedView === 'workflow';
     const isCapability = activeArea === 'capability';
     const workflowControls = byId('workflow-edit-controls');
     workflowControls.replaceChildren(...(isProblem ? [evaluationView(state, true)] : []));
@@ -2667,8 +2733,8 @@
     workspace.hidden = !isProblem;
     intake.hidden = !isProblem || !!state.brief;
     byId('workflow-tasks').hidden = !isProblem && !isCapability && !isMockups && !isRelatedModel;
-    byId('mandatory-tasks').hidden = !hasDetail;
-    if (hasDetail) renderMandatoryTasks(state);
+    byId('mandatory-tasks').hidden = !hasDetail || specialist;
+    if (hasDetail && !specialist) renderMandatoryTasks(state);
     if (isProblem) renderTasks(state);
     if (isCapability) renderCapabilityTasks();
     capabilityWorkspace.hidden = !isCapability;
@@ -2687,6 +2753,7 @@
     if (!isProblem) {
       pendingArea.replaceChildren();
       if (isUseCaseDiagram) renderUseCaseDiagram();
+      else if (specialist) specialistView(selectedProblem());
       else if (isMockups) renderMockups(state);
       else if (isRelatedModel) renderRelatedModel(state, relatedView);
       else if (hasDetail && relatedView === 'impact') renderImpactAssessment(state);
@@ -3022,6 +3089,7 @@
     nameInput.value = '';
     nameError.textContent = '';
     const parent = diagramParent();
+    byId('case-type').value = /reporting|monitor.*report/i.test(parent?.name || '') ? 'Reporting' : 'Functional';
     byId('new-problem-heading').textContent = parent ? 'New use case under ' + parent.name : 'New use case';
     nameDialog.showModal();
     nameInput.focus();
@@ -3040,11 +3108,12 @@
     const state = { ...emptyProblem, turns: [] };
     const parent = diagramParent();
     if (parent) state.capabilityAssignment = { id: parent.id, confirmed: true };
-    if (!saveItems([...items, { id, name, state }], id)) {
+    if (!saveItems([...items, { id, name, type: byId('case-type').value, state }], id)) {
       nameError.textContent = 'Athena could not save the new problem situation.';
       return;
     }
     nameDialog.close();
+    relatedView = 'workflow';
     showUseCaseDiagram = false;
     promptField.value = '';
     banner.textContent = '';

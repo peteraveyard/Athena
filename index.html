@@ -261,12 +261,17 @@ header #project-areas button[aria-pressed="true"]{border-color:#a78bec}
 #handover-dialog .actions,.handover-export-button{margin-top:12px}
 .handover-export-button{margin-left:8px}
 .impact-export-task button{grid-column:2}
+#case-delete{margin-left:auto;color:#922e35}
+#reports.inline{width:100%;max-height:none;margin-top:16px}
+#reports.inline form{max-height:none}
+#reports.inline section{overflow:visible}
+#special-notes textarea{display:block;width:100%;margin:6px 0 15px;padding:10px;font:inherit}
 </style>
 </head>
 <body>
-<header><span class="mark" aria-hidden="true">◆</span><strong>Obsidian Athena</strong><nav aria-label="Main menu"><button id="save-project" type="button">Save</button><button id="open-settings" type="button" aria-haspopup="dialog">Project</button></nav><nav id="project-areas" aria-label="Project areas"><button type="button" data-area="capability" aria-pressed="false">Capability</button><button type="button" data-area="problem" aria-pressed="false">Use Case</button><button id="reporting-open" aria-haspopup="dialog">Reporting</button></nav><p id="save-project-status" role="status"></p></header>
+<header><span class="mark" aria-hidden="true">◆</span><strong>Obsidian Athena</strong><nav aria-label="Main menu"><button id="save-project" type="button">Save</button><button id="open-settings" type="button" aria-haspopup="dialog">Project</button></nav><nav id="project-areas" aria-label="Project areas"><button type="button" data-area="capability" aria-pressed="false">Capability</button><button type="button" data-area="problem" aria-pressed="false">Use Case</button><button id="reporting-open" aria-haspopup="dialog" hidden>Earlier reporting draft</button></nav><p id="save-project-status" role="status"></p></header>
 
-<div id="problem-items" class="project-items" hidden><div id="problem-picker" role="group" aria-label="Use cases"></div><button id="new-problem" type="button">+ New use case</button></div>
+<div id="problem-items" class="project-items" hidden><div id="problem-picker" role="group" aria-label="Use cases"></div><button id="new-problem" type="button">+ New use case</button><button id="case-delete" hidden>Delete use case</button></div>
 <div class="shell">
 <aside class="workspace-sidebar">
 <section id="diagnostic" aria-labelledby="diagnostic-heading">
@@ -516,6 +521,8 @@ render();
 <form id="new-problem-form">
 <h2 id="new-problem-heading">New use case</h2>
 <label>Name<input id="new-problem-name" required maxlength="120"></label>
+<label>Use case type<select id="case-type" style="display:block;width:100%;padding:10px;margin-top:6px;font:inherit">
+<option>Functional</option><option>Reporting</option><option>Non-functional</option></select></label>
 <p id="new-problem-error" role="alert"></p>
 <div class="actions"><button type="button" id="cancel-new-problem">Cancel</button><button type="submit" class="primary">Create</button></div>
 </form>
@@ -532,8 +539,9 @@ render();
 <script src="diagnostic-ui.js?v=reporting"></script>
 <script src="project-storage.js?v=reporting"></script>
 <script src="capability-canvas.js?v=capability-links-1"></script>
-<script src="workflow-discovery.js?v=capability-links-1"></script>
+<script src="reporting.js?v=types1"></script>
+<script src="workflow-discovery.js?v=types1"></script>
 <script src="handover.js?v=1"></script>
-<script src="reporting.js?v=2"></script>
+
 </body>
 </html>
