@@ -2671,7 +2671,7 @@
       window.renderReportingCase(pendingArea, state.reporting, {
         name: useCaseName(item),
         save: reporting => selectedProblem()?.id === item.id && saveProblem({ ...problemState(), reporting }),
-        tasks: (step,open) => {
+        tasks: (step,open,finalised) => {
           const labels = ['Establish reporting context','Select categories','Triage business questions','Define data and availability','Choose formats and devices','Review catalogue','Generate reporting User Stories','Resolve business rules','Approve reporting requirements'];
           intake.textContent = step === 0 ? 'Who will use this report and what decisions will it support?' :
             step >= 6 ? 'Check each actor, reporting need and benefit against the original questions. Confirm any assumptions before approval.' :
@@ -2679,6 +2679,10 @@
           if (open) {
             labels[7] = 'Business rules · '+open+' open';
             labels[8] = 'Finalise User Stories';
+          }
+          if (finalised) {
+            labels[8]='User Stories finalised';
+            intake.textContent='Your User Stories are saved. You can return to any outstanding questions later.';
           }
           progress(labels, step);
           if (open) {

@@ -330,6 +330,63 @@
   function showRule(card,rule) {
     el(card,'p',rule.question+'\n'+(rule.answer?.trim() || 'Open · No decision recorded'));
   }
+  function finaliseStories() {
+    const draft = state.requirements;
+    if (!draft || draft.approval || !currentDraftMatches()) return;
+    const included = draft.stories.filter(s=>s.include);
+    if (!included.length || included.some(s=>!s.actor?.trim() || !s.need?.trim() || !s.benefit?.trim())) {
+      status.textContent='Include at least one story and complete the actor, need and benefit.';
+      status.scrollIntoView({block:'nearest'});
+      return;
+    }
+    const history = state.approvals ??= [];
+    const previousPage = state.page;
+    draft.approval = {scope:'stories-only',revision:history.length+1,at:new Date().toISOString()};
+    history.push(structuredClone(draft));
+    state.page='approval';
+    if (!save()) {
+      history.pop();
+      delete draft.approval;
+      state.page=previousPage;
+      return;
+    }
+    render();
+  }
+  function storySummary(draft, included, title, step) {
+    const a = draft.approval;
+    title.textContent='User Story summary';
+    step.textContent='Finalised · Revision '+a.revision+' · '+new Date(a.at).toLocaleString('en-GB')+(a.by?' · '+a.by:'');
+    el(body,'p',draft.input.purpose+'\nDecisions · '+draft.input.decisions);
+    const outstanding = [];
+    for (const s of included) {
+      const card = el(body,'article');
+      el(card,'strong',s.id);
+      el(card,'p','As the '+s.actor+', I want '+s.need.trim().replace(/[.,]$/,'')+', so that I '+s.benefit.trim().replace(/\.$/,'')+'.');
+      const details = el(card,'details');
+      el(details,'summary','Sources and decisions');
+      el(details,'small',sourceLabel(s,draft.input));
+      if (s.inference && !s.confirmed) outstanding.push(s.id+' · Assumption to check · '+s.inference);
+      if (s.inference && s.confirmed) el(details,'p','Confirmed · '+s.inference);
+      for (const r of s.rules) {
+        if (r.answer?.trim()) showRule(details,r);
+        else outstanding.push(s.id+' · '+r.question);
+      }
+    }
+    shared(body,draft.input);
+    if (outstanding.length) {
+      const pending = el(body,'details');
+      el(pending,'summary','Open questions and assumptions ('+outstanding.length+')');
+      for (const item of outstanding) el(pending,'p',item);
+    }
+    el(body,'small','User Stories saved. Business rules can be reviewed separately.');
+    button(body,'Start revision',()=>{delete draft.approval;delete draft.approver;go('stories');});
+    button(body,'Review business rules',()=>{
+      delete draft.approval;
+      delete draft.approver;
+      go(included.some(s=>s.inference && !s.confirmed) ? 'stories' : 'rules');
+    });
+    next.textContent='Done';
+  }
   function reviewStories(title,step) {
     const draft = state.requirements;
     const included = draft.stories.filter(s=>s.include);
@@ -338,6 +395,12 @@
     title.textContent = {stories:'Review User Stories',rules:'Resolve business rules',approval:open ? 'Finalise User Stories' : 'Approve reporting requirements'}[page];
     const input = draft.input;
     const approved = draft.approval;
+    if (approved?.scope==='stories-only') return storySummary(draft,included,title,step);
+    if (!approved && page!=='approval') {
+      const action = button(body,'Finalise User Stories',finaliseStories,'primary');
+      action.disabled = !included.length;
+      el(body,'small','Save the current wording and show a summary. No regeneration or further answers required.');
+    }
     if (page==='stories') {
       el(body,'p','Keep one reporting need per story. Edit the actor, need and benefit, or untick a story to exclude it.');
       for (const s of draft.stories) {
@@ -383,7 +446,9 @@
           box.oninput=()=>{r.answer=box.value;updateCount();save();};
         }
       }
-      button(body,'Update User Stories from decisions',generateStories);
+      const options = el(body,'details');
+      el(options,'summary','Optional AI revision');
+      button(options,'Regenerate User Stories from decisions',generateStories);
 
     } else {
       if (open) el(body,'p',open+' business-rule question'+(open===1?' remains':'s remain')+' open. Finalising the stories leaves these decisions unresolved.');
@@ -408,7 +473,7 @@
         button(body,'Start revision',()=>{delete draft.approval;go('stories');});
         next.textContent='Done';
       } else {
-        field(open?'Finalised by':'Approved by',draft,'approver');
+        if (!open) field('Approved by',draft,'approver');
         next.textContent=open?'Finalise User Stories':'Approve reporting requirements';
       }
     }
@@ -440,7 +505,7 @@
     if (advanced && !currentDraftMatches()) page='summary';
     if (advanced && currentDraftMatches() && state.requirements.approval) page='approval';
     const approved = page==='approval' && state.requirements?.approval;
-    if (context) context.tasks(approved ? 9 : ['context','categories','review','answer','presentation','summary','stories','rules','approval'].indexOf(page.split(':')[0]), page==='approval' ? openRules(state.requirements).length : 0);
+    if (context) context.tasks(approved ? 9 : ['context','categories','review','answer','presentation','summary','stories','rules','approval'].indexOf(page.split(':')[0]), page==='approval' ? openRules(state.requirements).length : 0, approved?.scope==='stories-only');
     dialog.replaceChildren();
     const form = el(dialog,'form');
     const top = el(form,'div','','bar');
@@ -472,6 +537,7 @@
       if (page==='approval') {
         if (approved) {if(save()) context.done();return;}
         const draft = state.requirements;
+        if (openRules(draft).length) {finaliseStories();return;}
         if (!draft.approver?.trim() || !currentDraftMatches()) {status.textContent='Review the catalogue and enter the approver.';return;}
         const history = state.approvals ??= [];
         draft.approval = {scope:openRules(draft).length?'stories-only':'requirements',revision:history.length+1,by:draft.approver.trim(),at:new Date().toISOString()};
@@ -591,13 +657,18 @@
         button(card,'Edit response',()=>go('answer:'+q.id));
       }
       next.textContent = !context ? 'Done' : currentDraftMatches() ?
-        (state.requirements.approval ? (openRules(state.requirements).length ? 'View finalised User Stories' : 'View approved requirements') : 'Review User Stories') : 'Generate reporting User Stories';
-      if (context && currentDraftMatches()) button(body,'Regenerate draft',generateStories);
+        (state.requirements.approval ? (state.requirements.approval.scope==='stories-only' ? 'View User Story summary' : 'View approved requirements') : 'Review User Stories') : 'Generate reporting User Stories';
+      if (context && currentDraftMatches() && !state.requirements.approval) {
+        button(body,'Finalise User Stories',finaliseStories);
+        const options = el(body,'details');
+        el(options,'summary','Optional AI revision');
+        button(options,'Regenerate draft',generateStories);
+      }
       if (context && state.requirements && !currentDraftMatches()) el(body,'p','The catalogue has changed. Generate a new draft for review.');
       if (context) for (const previous of [...(state.approvals || []),state.previousDraft].filter(Boolean)) {
         const history = el(body,'details');
         const a = previous.approval;
-        el(history,'summary',a ? (a.scope==='stories-only'?'Finalised stories with open questions · Revision ':'Approved revision ')+a.revision+' · '+a.by+' · '+new Date(a.at).toLocaleDateString('en-GB') : 'Previous draft');
+        el(history,'summary',a ? (a.scope==='stories-only'?'Finalised User Stories · Revision ':'Approved revision ')+a.revision+(a.by?' · '+a.by:'')+' · '+new Date(a.at).toLocaleDateString('en-GB') : 'Previous draft');
         for (const s of previous.stories) {
           const card = el(history,'article');
           el(card,'strong',s.id+(s.include ? '' : ' · Excluded'));
