@@ -347,6 +347,9 @@ promptForm.addEventListener('submit', async event => {
       next.draft = result.model.capabilities.slice(0, 20).map(item => ({
         name: item.name.trim().slice(0, 90), description: item.description.trim().slice(0, 500)
       })).filter(item => item.name);
+      if (![...next.draft, ...window.athenaProjects.rootCanvasCapabilities()].some(item => /reporting|monitor.*report/i.test(item.name))) {
+        next.draft.push({ name: "Monitoring/reporting", description: "Consider what stakeholders need to monitor, who needs the information and why." });
+      }
     }
     if (saveDiagnostic(next)) {
       replySaved = true;

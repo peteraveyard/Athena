@@ -115,7 +115,7 @@
     expansionStatus = '';
     const state = problemState();
     triageOpen = !!state.triage && !currentExpansion(state);
-    activeArea = problemItems().length ? 'problem' : capabilityStarted() ? 'capability' : null;
+    activeArea = problemItems().length ? 'problem' : 'capability';
   }
 
   function element(tag, content, className) {
@@ -363,6 +363,11 @@
     heading.tabIndex = -1;
     pendingArea.append(heading);
     const diagram = element('div', '', 'use-case-diagram');
+    if (capability && /reporting|monitor.*report/i.test(capability.name)) {
+      const report = element("button", "Open reporting discovery", "primary");
+      report.onclick = () => byId("reporting-open").click();
+      pendingArea.append(report);
+    }
     if (capability) diagram.append(element('div', capability.name, 'root'));
     if (items.length) {
       const cases = element('ul', '', capability ? 'use-case-nodes linked-use-cases' : 'use-case-nodes');

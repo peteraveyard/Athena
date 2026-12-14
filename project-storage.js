@@ -288,7 +288,7 @@ function saveOnBlur() {
 }
 
 function isEmptyProject({ diagnostic, manualCapabilities }) {
-  return !diagnostic.turns.length && !diagnostic.root &&
+  return !diagnostic.reporting && !diagnostic.turns.length && !diagnostic.root &&
     !diagnostic.draft?.length && !diagnostic.approved?.length &&
     !(diagnostic.problemSituation ?? diagnostic.workflow)?.brief && !diagnostic.problemSituations?.length &&
     !manualCapabilities?.length;

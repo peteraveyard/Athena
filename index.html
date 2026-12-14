@@ -264,7 +264,7 @@ header #project-areas button[aria-pressed="true"]{border-color:#a78bec}
 </style>
 </head>
 <body>
-<header><span class="mark" aria-hidden="true">◆</span><strong>Obsidian Athena</strong><nav aria-label="Main menu"><button id="save-project" type="button">Save</button><button id="open-settings" type="button" aria-haspopup="dialog">Project</button></nav><nav id="project-areas" aria-label="Project areas"><button type="button" data-area="capability" aria-pressed="false">Capability</button><button type="button" data-area="problem" aria-pressed="false">Use Case</button></nav><p id="save-project-status" role="status"></p></header>
+<header><span class="mark" aria-hidden="true">◆</span><strong>Obsidian Athena</strong><nav aria-label="Main menu"><button id="save-project" type="button">Save</button><button id="open-settings" type="button" aria-haspopup="dialog">Project</button></nav><nav id="project-areas" aria-label="Project areas"><button type="button" data-area="capability" aria-pressed="false">Capability</button><button type="button" data-area="problem" aria-pressed="false">Use Case</button><button id="reporting-open" aria-haspopup="dialog">Reporting</button></nav><p id="save-project-status" role="status"></p></header>
 
 <div id="problem-items" class="project-items" hidden><div id="problem-picker" role="group" aria-label="Use cases"></div><button id="new-problem" type="button">+ New use case</button></div>
 <div class="shell">
@@ -529,10 +529,11 @@ render();
 <button type="button" class="primary" id="handover-download">Download ZIP</button>
 </form>
 </dialog>
-<script src="diagnostic-ui.js?v=project-areas"></script>
-<script src="project-storage.js?v=linked-capability"></script>
+<script src="diagnostic-ui.js?v=reporting"></script>
+<script src="project-storage.js?v=reporting"></script>
 <script src="capability-canvas.js?v=use-case-drilldown"></script>
-<script src="workflow-discovery.js?v=impact-export-action"></script>
+<script src="workflow-discovery.js?v=reporting2"></script>
 <script src="handover.js?v=1"></script>
+<script src="reporting.js?v=2"></script>
 </body>
 </html>
