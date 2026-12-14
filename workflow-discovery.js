@@ -2671,12 +2671,21 @@
       window.renderReportingCase(pendingArea, state.reporting, {
         name: useCaseName(item),
         save: reporting => selectedProblem()?.id === item.id && saveProblem({ ...problemState(), reporting }),
-        tasks: step => {
+        tasks: (step,open) => {
           const labels = ['Establish reporting context','Select categories','Triage business questions','Define data and availability','Choose formats and devices','Review catalogue','Generate reporting User Stories','Resolve business rules','Approve reporting requirements'];
           intake.textContent = step === 0 ? 'Who will use this report and what decisions will it support?' :
             step >= 6 ? 'Check each actor, reporting need and benefit against the original questions. Confirm any assumptions before approval.' :
             'Review the business questions, data and presentation choices for this report.';
+          if (open) {
+            labels[7] = 'Business rules · '+open+' open';
+            labels[8] = 'Finalise User Stories';
+          }
           progress(labels, step);
+          if (open) {
+            const row = tasks.children[7];
+            row.dataset.status='pending';
+            row.firstChild.textContent='○';
+          }
         },
         done: () => { showUseCaseDiagram = true; useCaseCapabilityId = parent?.id ?? null; render(); }
       });
