@@ -1409,28 +1409,24 @@
   }
 
   function renderCapabilityTasks() {
-    const tasks = [
-      ['Root Definition', diagnosticState.rootApproved, () => {
-        if (diagnosticState.rootApproved) byId('root-canvas').scrollIntoView({ block: 'center' });
-        else promptField.focus();
-      }],
-      ['Approve capability model', !!diagnosticState.approved, () => {
-        if (diagnosticState.approved) byId('capability-workspace').scrollIntoView({ block: 'start' });
-        else if (!modelForm.hidden) modelForm.scrollIntoView({ block: 'start' });
-        else banner.textContent = 'Draft the capability model before approving it.';
-      }]
-    ];
-    const next = tasks.findIndex(([, done]) => !done);
-    byId('workflow-task-list').replaceChildren(...tasks.map(([label, done, action], index) => {
-      const row = element('li');
-      row.dataset.status = done ? 'done' : index === next ? 'next' : 'pending';
-      const mark = element('span', done ? '✓' : '●', 'workflow-task-mark');
-      mark.setAttribute('aria-hidden', 'true');
-      const title = taskAction(label, action);
-      row.setAttribute('aria-label', label + ', ' + (done ? 'completed' : index === next ? 'next task' : 'pending'));
-      row.append(mark, title, element('span', index === next ? 'Next' : '', 'workflow-task-next'));
-      return row;
-    }));
+    const done = diagnosticState.rootApproved;
+    const root = element('li');
+    root.dataset.status = done ? 'done' : 'next';
+    root.setAttribute('aria-label', done ? 'Root Definition, completed' : 'Root Definition, next task');
+    const mark = element('span', done ? '✓' : '●', 'workflow-task-mark');
+    mark.setAttribute('aria-hidden', 'true');
+    root.append(mark, taskAction('Root Definition', () => {
+      if (done) byId('root-canvas').scrollIntoView({ block: 'center' });
+      else promptField.focus();
+    }), element('span', done ? '' : 'Next', 'workflow-task-next'));
+
+    const model = element('li');
+    const link = taskAction('Capability Model', () => {
+      (modelForm.hidden ? capabilityWorkspace : modelForm).scrollIntoView({ block: 'start' });
+    });
+    link.style.gridColumn = '2 / -1';
+    model.append(link);
+    byId('workflow-task-list').replaceChildren(root, model);
   }
 
   function triageComplete(state) {
