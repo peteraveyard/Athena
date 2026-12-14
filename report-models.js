@@ -48,7 +48,13 @@
   }
   function models(state,current) {
     const saved=state.reportModels;
-    return current && saved && saved.source===baseline(state.requirements) ? saved : null;
+    if (!current || !saved || saved.source!==baseline(state.requirements)) return null;
+    if (saved.info && saved.info.version!==2) {
+      const review={...saved.review};
+      if (review.info==='Approved') delete review.info;
+      return {...saved,review,info:null,approved:null};
+    }
+    return saved;
   }
   function progress(state,current) {
     const m=models(state,current);
@@ -59,48 +65,75 @@
   function storyLine(s) {
     return 'As the '+s.actor+', I want '+s.need.trim().replace(/[.,]$/,'')+', so that I '+s.benefit.trim().replace(/\.$/,'')+'.';
   }
-  // Availability is stakeholder evidence. A story without a question has no verified input.
-  function inputs(draft) {
-    const fields=new Map();
-    for (const s of selections(draft)) {
-      const qs=draft.input.questions.filter(q=>s.sources.includes(q.id));
-      for (const q of qs.length ? qs : [null]) {
-        const data=q?.data?.trim();
-        const key=data ? data.toLowerCase().replace(/\s+/g,' ') : 'unmapped:'+s.id;
-        if (!fields.has(key)) fields.set(key,{name:data || 'Input data to identify',stories:[],sources:[],states:[]});
-        const field=fields.get(key);
-        if (!field.stories.includes(s.id)) field.stories.push(s.id);
-        if (q && !field.sources.includes(q.id)) field.sources.push(q.id);
-        const value=data && statuses.includes(q.availability) ? q.availability : 'Unknown';
-        if (!field.states.includes(value)) field.states.push(value);
-      }
+  function extractModel(data,draft) {
+    const stories=selections(draft);
+    const invalid=()=>{throw Error('The proposed fields or story links were incomplete. Retry generation.');};
+    if (!data.fields?.length || !data.outputs?.length) invalid();
+    const keys=new Set();
+    const fields=data.fields.map((field,i)=>{
+      const name=field.name?.trim();
+      if (!/^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/.test(name) || name.length>63 ||
+          /^(how|what|when|where|why|who|which|do_we|does|i_want|to_know)_/.test(name) ||
+          keys.has(name) || !field.entity?.trim() || !field.definition?.trim() || !field.type?.trim()) invalid();
+      keys.add(name);
+      return {id:'D-'+String(i+1).padStart(3,'0'),name,type:field.type,entity:field.entity,
+        definition:field.definition,stories:[],sources:field.directQuestionIds};
+    });
+    const outputs=stories.map(story=>{
+      const o=data.outputs.find(row=>row.storyId===story.id);
+      if (!o?.fields?.length || !o.fields.every(k=>keys.has(k)) || !o.calculation?.trim() || !o.label?.trim()) invalid();
+      for (const f of fields) if (o.fields.includes(f.name)) f.stories.push(story.id);
+      return o;
+    });
+    for (const f of fields) {
+      if (!f.stories.length || !Array.isArray(f.sources)) invalid();
+      const linked=stories.filter(s=>f.stories.includes(s.id)).flatMap(s=>s.sources);
+      const evidence=draft.input.questions.filter(q=>linked.includes(q.id) && f.sources.includes(q.id));
+      f.sources=evidence.map(q=>q.id);
+      f.states=[...new Set(evidence.map(q=>q.availability))];
+      f.availability=f.states.length===1 && statuses.includes(f.states[0]) ? f.states[0] : 'Unknown';
     }
-    return [...fields.values()].map((f,i)=>({...f,id:'D-'+String(i+1).padStart(3,'0'),
-      availability:f.states.length===1 ? f.states[0] : 'Unknown'}));
+    return {version:2,fields,outputs};
   }
   function badge(host,value) {
     return node(host,'span',value,'chip s'+statuses.indexOf(value));
   }
-  function information(host,draft,fields) {
+  function information(host,draft,model,change) {
     const frame=node(host,'div','','frame');
     const legend=node(frame,'div','','key');
     statuses.forEach(v=>badge(legend,v));
-    node(frame,'p','Availability comes from the business question catalogue. Unlinked inputs and conflicting answers need confirmation.');
-    for (const f of fields) {
+    node(frame,'p','Proposed logical fields. Availability reflects the linked answers or your corrections. Check the names and types against the source system.');
+    for (const o of model.outputs) {
       const row=node(frame,'div','','maprow');
       const source=node(row,'div','','entity');
-      node(source,'strong',f.id+' · Required data');
-      const a=node(source,'div',f.name,'attr s'+statuses.indexOf(f.availability));
-      node(a,'span',f.availability+(f.states.length>1?' · Conflicting answers':''));
-      for (const q of draft.input.questions.filter(q=>f.sources.includes(q.id))) {
-        node(source,'div',q.question+' · '+q.availability,'attr');
+      node(source,'strong','Required fields');
+      for (const f of model.fields.filter(f=>o.fields.includes(f.name))) {
+        const a=node(source,'div','','attr s'+statuses.indexOf(f.availability));
+        node(a,'small',f.id+' · '+f.entity);
+        node(a,'code',f.name+' : '+f.type).style.cssText='display:block;font-weight:bold;margin:5px 0;font-size:15px';
+        node(a,'div',f.definition);
+        node(a,'span',f.availability+(f.corrected?' · Reviewed':f.states.length>1?' · Conflicting answers':!f.sources.length?' · Inferred field':''));
+        if (change) {
+          const details=node(a,'details');
+          node(details,'summary','Evidence and availability');
+          for (const q of draft.input.questions.filter(q=>f.sources.includes(q.id))) {
+            node(details,'p',q.question+'\n'+q.data+' · '+q.availability);
+          }
+          const select=node(node(details,'label','Field availability'),'select');
+          for (const value of statuses) select.add(new Option(value,value));
+          select.value=f.availability;
+          select.onchange=()=>change(f.id,select.value);
+        }
       }
       node(row,'div','feeds','relation');
       const target=node(row,'div','','entity');
-      node(target,'strong',draft.input.report+' · Report outputs');
-      for (const story of selections(draft).filter(s=>f.stories.includes(s.id))) {
-        node(target,'div',story.id+' · '+story.need,'attr');
-      }
+      node(target,'strong',o.storyId+' · '+o.label);
+      const calc=node(target,'div','','attr');
+      node(calc,'small','Proposed calculation');
+      node(calc,'code',o.calculation).style.cssText='display:block;margin:6px 0;font-weight:bold';
+      if (o.grouping) node(calc,'div','Group by · '+o.grouping);
+      if (o.filter) node(calc,'div','Include · '+o.filter);
+      if (o.assumption) node(target,'div','Check · '+o.assumption,'attr s2');
     }
   }
   function mockup(host,draft,panels,format,device) {
@@ -137,8 +170,9 @@
   }
   function assessment(host,draft,fields) {
     node(host,'h3','Data capture and availability');
+    if (!fields.length) node(host,'p','Generate the information model to assess individual fields.');
     const key=node(host,'div','','key');
-    statuses.forEach(v=>{badge(key,v).textContent+=' · '+fields.filter(f=>f.availability===v).length;});
+    if (fields.length) statuses.forEach(v=>{badge(key,v).textContent+=' · '+fields.filter(f=>f.availability===v).length;});
     for (const f of fields.filter(f=>f.availability!==statuses[0])) {
       const row=node(host,'div','','actionrow');
       badge(row,f.availability);
@@ -164,7 +198,7 @@
     }
     const p=draft.input.presentation;
     node(report,'p',[...p.formats,...p.devices,p.notes].filter(Boolean).join(' · '));
-    assessment(report,draft,inputs(draft));
+    assessment(report,draft,m.info?.fields || []);
     for (const k of ['mockup','info']) {
       node(report,'h2',tabs[k]+' · '+m.review[k]);
       if (m.review[k]!=='Approved') continue;
@@ -231,9 +265,29 @@
       commit({[view]:data,review});
     }
     if (view==='info') {
-      action(panel,m.info?'Regenerate information model':'Generate information model',()=>setModel(inputs(draft)),true);
-      if (m.info) information(panel,draft,m.info);
-      else node(panel,'p','Map each required input to the stories that use it and highlight gaps in data capture.');
+      const legacy=Array.isArray(state.reportModels?.info);
+      const generate=action(panel,m.info || legacy?'Regenerate information model':'Generate information model',async()=>{
+        if (!code()) {message.textContent='Enter the AI access code in Project settings first.';return;}
+        if (m.info?.fields.some(f=>f.corrected) && !confirm('Regenerating replaces your field availability corrections. Continue?')) return;
+        generate.disabled=true;
+        message.textContent='Deriving source fields and report calculations…';
+        try {
+          const response=await fetch('/api/diagnostic',{method:'POST',headers:{'Content-Type':'application/json','X-Athena-Access-Code':code()},
+            body:JSON.stringify({phase:'report-fields',message:'Propose logical fields and report calculations.',
+              context:{...draft.input,stories,questions:draft.input.questions.filter(q=>stories.some(s=>s.sources.includes(q.id)))}})});
+          const data=await response.json();
+          if (!panel.isConnected) return;
+          if (!response.ok) throw Error(data.error || 'Information model generation failed.');
+          setModel(extractModel(data,draft));
+        } catch (error) {message.textContent=error.message;}
+        finally {generate.disabled=false;}
+      },true);
+      if (m.info) information(panel,draft,m.info,(id,value)=>{
+        const updated=structuredClone(m.info);
+        Object.assign(updated.fields.find(f=>f.id===id),{availability:value,corrected:true});
+        setModel(updated);
+      });
+      else node(panel,'p',legacy?'Regenerate to replace the earlier question-based model with proposed fields and calculations.':'Derive typed source fields, grouping and calculations from the included User Stories.');
     } else if (view==='mockup') {
       const controls=node(panel,'div','','actionrow');
       const generate=action(controls,m.mockup?'Regenerate report mockup':'Generate report mockup',async()=>{
@@ -275,7 +329,7 @@
       node(details,'summary','User Stories and presentation requirements');
       stories.forEach(s=>node(details,'p',s.id+' · '+storyLine(s)));
       node(details,'p',[...presentation.formats,...presentation.devices,presentation.notes].filter(Boolean).join(' · '));
-      assessment(panel,draft,inputs(draft));
+      assessment(panel,draft,m.info?.fields || []);
       node(panel,'h3','Review models');
       for (const key of ['mockup','info']) {
         const row=node(panel,'div','','tile review');
