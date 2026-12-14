@@ -346,6 +346,7 @@
     }
     const history = state.approvals ??= [];
     const previousPage = state.page;
+    delete draft.editingRevision;
     draft.approval = {scope:'stories-only',revision:history.length+1,at:new Date().toISOString()};
     history.push(structuredClone(draft));
     state.page='approval';
@@ -356,6 +357,13 @@
       return;
     }
     render();
+  }
+  function startRevision(target) {
+    const draft = state.requirements;
+    draft.editingRevision = true;
+    delete draft.approval;
+    delete draft.approver;
+    go(target);
   }
   function storySummary(draft, included, title, step) {
     const a = draft.approval;
@@ -386,12 +394,15 @@
       for (const item of items) el(pending,'p',item);
     }
     el(body,'small','User Stories saved. Business rules can be reviewed separately.');
-    button(body,'Start revision',()=>{delete draft.approval;delete draft.approver;go('stories');});
     button(body,'Review business rules',()=>{
-      delete draft.approval;
-      delete draft.approver;
-      go(included.some(s=>s.inference && !s.confirmed) ? 'stories' : 'rules');
+      const details = body.querySelectorAll('details');
+      for (const section of details) section.open = true;
+      details[0]?.scrollIntoView({block:'nearest'});
     });
+    button(body,'Edit business rules',()=>startRevision(
+      included.some(s=>s.inference && !s.confirmed) ? 'stories' : 'rules'
+    ));
+    button(body,'Start revision',()=>startRevision('stories'));
     next.textContent='Done';
   }
   function reviewStories(title,step) {
@@ -477,7 +488,7 @@
           delete draft.approver;
           go('rules');
         });
-        button(body,'Start revision',()=>{delete draft.approval;go('stories');});
+        button(body,'Start revision',()=>startRevision('stories'));
         next.textContent='Done';
       } else {
         if (!open) field('Approved by',draft,'approver');
@@ -562,6 +573,7 @@
         if (openRules(draft).length) {finaliseStories();return;}
         if (!draft.approver?.trim() || !currentDraftMatches()) {status.textContent='Review the catalogue and enter the approver.';return;}
         const history = state.approvals ??= [];
+        delete draft.editingRevision;
         draft.approval = {scope:openRules(draft).length?'stories-only':'requirements',revision:history.length+1,by:draft.approver.trim(),at:new Date().toISOString()};
         history.push(structuredClone(draft));
         if (!save()) {history.pop();delete draft.approval;return;}
@@ -708,6 +720,16 @@
     state = structuredClone(saved || {
       categories:[], dismissed:[], custom:{}, answers:{}, formats:[], devices:[], page:context ? 'context' : 'categories'
     });
+    // Older builds removed the active approval when the user only viewed the rules.
+    const draft = state.requirements;
+    const last = state.approvals?.at(-1);
+    if (context && draft && !draft.approval && !draft.editingRevision &&
+        last?.approval?.scope==='stories-only' && currentDraftMatches() &&
+        JSON.stringify(last.input)===JSON.stringify(draft.input) &&
+        JSON.stringify(last.stories)===JSON.stringify(draft.stories)) {
+      draft.approval = structuredClone(last.approval);
+      state.page = 'approval';
+    }
     if (context && !ready() && state.page!=='context') {state.resume=state.page;state.page='context';}
     dirty = false;
     render();
