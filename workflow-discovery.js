@@ -2669,8 +2669,15 @@
     if (item.type === 'Reporting') {
       intake.textContent = 'What questions should this report answer? Choose the relevant categories, then keep the questions that matter.';
       window.renderReportingCase(pendingArea, state.reporting, {
+        name: useCaseName(item),
         save: reporting => selectedProblem()?.id === item.id && saveProblem({ ...problemState(), reporting }),
-        tasks: step => progress(['Select categories','Triage business questions','Define data and availability','Choose formats and devices','Review catalogue'], step),
+        tasks: step => {
+          const labels = ['Establish reporting context','Select categories','Triage business questions','Define data and availability','Choose formats and devices','Review catalogue','Generate reporting User Stories','Resolve business rules','Approve reporting requirements'];
+          intake.textContent = step === 0 ? 'Who will use this report and what decisions will it support?' :
+            step >= 6 ? 'Check each actor, reporting need and benefit against the original questions. Confirm any assumptions before approval.' :
+            'Review the business questions, data and presentation choices for this report.';
+          progress(labels, step);
+        },
         done: () => { showUseCaseDiagram = true; useCaseCapabilityId = parent?.id ?? null; render(); }
       });
       return;

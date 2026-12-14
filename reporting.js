@@ -75,6 +75,7 @@
     const name = el(row,'span',title);
     if (hint) el(name,'small',hint);
     box.onchange = () => { change(box.checked); save(); };
+    return box;
   }
   function field(label, object, key, options) {
     const row = el(body,'label',label);
@@ -244,9 +245,157 @@
     if (on && !list.includes(key)) list.push(key);
     if (!on && list.includes(key)) list.splice(list.indexOf(key),1);
   }
+  const roles = () => [...new Set((state.actors || '').split(/[\n,;]+/).map(x=>x.trim()).filter(Boolean))];
+  const ready = () => roles().length && state.purpose?.trim() && state.decisions?.trim();
+  function evidence() {
+    return {
+      report:context.name, actors:roles(), purpose:state.purpose, decisions:state.decisions,
+      questions:retained().map(q=>({id:q.id,question:q.text,category:categoryName(q.name),
+        data:state.answers[q.id]?.data, availability:state.answers[q.id]?.availability})),
+      presentation:{formats:state.formats,devices:state.devices,notes:state.notes || ''}
+    };
+  }
+  function currentDraftMatches() {
+    return state.requirements && JSON.stringify(state.requirements.input)===JSON.stringify(evidence());
+  }
+  function shared(host,input) {
+    el(host,'h3','Shared presentation requirements');
+    el(host,'p','PR-001 · '+input.presentation.formats.join(', ')+'\nPR-002 · '+input.presentation.devices.join(', ')+
+      (input.presentation.notes ? '\nPR-003 · '+input.presentation.notes : ''));
+  }
+  function sourceLabel(story,input) {
+    return story.sources.length ? story.sources.map(id=>{
+      const q = input.questions.find(x=>x.id===id);
+      return q ? q.category+' '+id.split('-').at(-1)+' · '+q.question+'\n'+q.data+' · '+q.availability : id;
+    }).join('\n') : 'Source · Use case title — '+input.report;
+  }
+  async function generateStories() {
+    const code = accessField.value.trim();
+    if (!code) {status.textContent='Enter your AI access code in Project settings first.';return;}
+    const input = evidence();
+    const old = state.requirements;
+    const host = dialog;
+    const form = next.form;
+    const original = state;
+    const message = status;
+    if (old && !confirm('Generate a revised draft from the current catalogue and decisions? Review the new wording before approving it.')) return;
+    form.inert = true;
+    message.textContent='Athena is drafting User Stories…';
+    try {
+      const response = await fetch('/api/diagnostic',{
+        method:'POST',headers:{'Content-Type':'application/json','X-Athena-Access-Code':code},
+        body:JSON.stringify({phase:'report-stories',message:'Generate reporting User Stories.',
+          context:{...input, previous:old?.stories || []}})
+      });
+      const result = await response.json();
+      if (!host.isConnected || host!==dialog || !form.isConnected || original!==state) return;
+      if (!response.ok) throw Error(result.error || 'Athena could not generate stories.');
+      const ids = new Set(input.questions.map(q=>q.id));
+      if (!Array.isArray(result.stories) || !result.stories.length ||
+          !result.stories.every(s=>input.actors.includes(s.actor) && s.need?.trim() && s.benefit?.trim() &&
+            Array.isArray(s.clarifications) && Array.isArray(s.sources) && s.sources.every(id=>ids.has(id))) ||
+          input.questions.some(q=>!result.stories.some(s=>s.sources.includes(q.id)))) {
+        throw Error('Some actors or question links were missing. Please retry generation.');
+      }
+      if (old && old.stories.some(row=>!result.stories.some(s=>s.previousId===row.id)) &&
+          !confirm('The revision omits or combines earlier stories. Keep the previous draft in history and continue?')) {
+        message.textContent='Current draft retained.';
+        return;
+      }
+      let serial = state.rrSerial || 0;
+      const used = new Set();
+      const stories = result.stories.map(s=>{
+        const prior = old?.stories.find(row=>row.id===s.previousId && !used.has(row.id));
+        const id = prior?.id || 'RR-'+String(++serial).padStart(3,'0');
+        used.add(id);
+        const rules = (prior?.rules || []).filter(r=>r.answer?.trim()).map(r=>({...r}));
+        for (const question of s.clarifications) {
+          if (question.trim() && !rules.some(r=>r.question===question)) rules.push({question,answer:''});
+        }
+        return {id,actor:s.actor,need:s.need,benefit:s.benefit,sources:s.sources,
+          inference:s.inference || (!s.sources.length ? 'Inferred from the report title.' : ''),
+          rules,include:prior?.include ?? true};
+      });
+      if (old && !old.approval) state.previousDraft = structuredClone(old);
+      state.rrSerial = serial;
+      state.requirements = {input, stories};
+      go('stories');
+    } catch (error) {
+      message.textContent = error.message || 'Generation failed. Please retry.';
+    } finally { form.inert = false; }
+  }
+  function reviewStories(title,step) {
+    const draft = state.requirements;
+    const included = draft.stories.filter(s=>s.include);
+    step.textContent = 'Reporting requirements · '+(draft.approval ? 'Approved' : 'Draft');
+    title.textContent = {stories:'Review User Stories',rules:'Resolve business rules',approval:'Approve reporting requirements'}[page];
+    const input = draft.input;
+    const approved = draft.approval;
+    if (page==='stories') {
+      el(body,'p','Keep one reporting need per story. Edit the actor, need and benefit, or untick a story to exclude it.');
+      for (const s of draft.stories) {
+        const card = el(body,'article');
+        pick(card,'Include '+s.id,'',s.include,on=>{s.include=on;save();render();});
+        el(card,'small',sourceLabel(s,input));
+        if (!s.include) continue;
+        const actor = el(el(card,'label','As the'),'select');
+        input.actors.forEach(role=>actor.add(new Option(role,role)));
+        actor.value = s.actor;
+        actor.onchange = ()=>{s.actor=actor.value;save();};
+        for (const [key,label] of [['need','I want'],['benefit','So that I']]) {
+          const box = el(el(card,'label',label),'textarea');
+          box.rows=2;box.required=true;box.value=s[key];
+          box.oninput=()=>{s[key]=box.value;box.setCustomValidity(box.value.trim()?'':'Enter a value.');save();};
+        }
+        if (s.inference) {
+          el(card,'p','Assumption to check · '+s.inference);
+          pick(card,'I confirm this assumption','',!!s.confirmed,on=>{s.confirmed=on;}).required=true;
+        }
+      }
+      shared(body,input);
+      next.disabled = !included.length;
+      if (next.disabled) status.textContent='Retain at least one story.';
+      next.textContent='Review business rules';
+    } else if (page==='rules') {
+      el(body,'p','Answer the outstanding questions. Decisions are saved with each story. You can ask Athena to revise the wording before approval.');
+      for (const s of included) {
+        const card = el(body,'article');
+        el(card,'h3',s.id+' · '+s.need);
+        if (!s.rules.length) el(card,'p','No outstanding questions identified.');
+        for (const r of s.rules) {
+          const box = el(el(card,'label',r.question),'textarea');
+          box.rows=2;box.required=true;box.value=r.answer;
+          box.oninput=()=>{r.answer=box.value;box.setCustomValidity(box.value.trim()?'':'Enter a decision.');save();};
+        }
+      }
+      button(body,'Update User Stories from decisions',generateStories);
+      next.textContent='Review for approval';
+    } else {
+      const revision = approved?.revision || (state.approvals?.length || 0)+1;
+      el(body,'p','Revision '+revision+' · '+input.purpose+'\nDecisions · '+input.decisions);
+      for (const s of draft.stories) {
+        const card = el(body,'article');
+        el(card,'strong',s.id+(s.include?'':' · Excluded'));
+        el(card,'p','As the '+s.actor+', I want '+s.need.trim().replace(/[.,]$/,'')+', so that I '+s.benefit.trim().replace(/\.$/,'')+'.');
+        el(card,'small',sourceLabel(s,input));
+        if (s.include && s.inference) el(card,'p','Confirmed · '+s.inference);
+        if (s.include) for (const rule of s.rules) el(card,'p',rule.question+'\n'+rule.answer);
+      }
+      shared(body,input);
+      if (approved) {
+        el(body,'p','Approved by '+approved.by+' · '+new Date(approved.at).toLocaleString('en-GB'));
+        button(body,'Start revision',()=>{delete draft.approval;go('stories');});
+        next.textContent='Done';
+      } else {
+        field('Approved by',draft,'approver');
+        next.textContent='Approve reporting requirements';
+      }
+    }
+  }
+
   function pages() {
-    return ['categories', ...selected().map(([name])=>'review:'+name),
-      ...retained().map(q=>'answer:'+q.id),'presentation','summary'];
+    return [...(context ? ['context'] : []),'categories', ...selected().map(([name])=>'review:'+name),
+      ...retained().map(q=>'answer:'+q.id),'presentation','summary',...(context ? ['stories','rules','approval'] : [])];
   }
   function go(target) {
     state.page = target;
@@ -262,7 +411,15 @@
   }
   function render() {
     page = pages().includes(state.page) ? state.page : 'categories';
-    if (context) context.tasks(['categories','review','answer','presentation','summary'].indexOf(page.split(':')[0]));
+    if (context && !ready() && page!=='context') {
+      state.resume=page;
+      page='context';
+    }
+    const advanced = ['stories','rules','approval'].includes(page);
+    if (advanced && !currentDraftMatches()) page='summary';
+    if (advanced && currentDraftMatches() && state.requirements.approval) page='approval';
+    const approved = page==='approval' && state.requirements?.approval;
+    if (context) context.tasks(approved ? 9 : ['context','categories','review','answer','presentation','summary','stories','rules','approval'].indexOf(page.split(':')[0]));
     dialog.replaceChildren();
     const form = el(dialog,'form');
     const top = el(form,'div','','bar');
@@ -270,20 +427,52 @@
     if (!context) button(top,'Close',()=>{ if(save()) dialog.close(); });
     body = el(form,'section');
     const foot = el(form,'div','','bar');
-    if (page !== 'categories') button(foot,'Back',()=>go(pages()[pages().indexOf(page)-1]));
+    if (page!=='context' && (context || page!=='categories')) button(foot,'Back',()=>go(approved ? 'summary' : pages()[pages().indexOf(page)-1]));
+    if (context && page!=='context' && page!=='summary' && !advanced)
+      button(top,'Edit context',()=>{state.resume=page;go('context');});
     status = el(foot,'small','','grow');
     next = el(foot,'button','Continue','primary');
     next.type = 'submit';
     form.onsubmit = e => {
       e.preventDefault();
-      if (page === 'summary') { if(save()) { if(context) context.done(); else dialog.close(); } return; }
+      if (page==='context') {
+        if (!ready()) {status.textContent='Enter a role, purpose and decision.';return;}
+        const resume = state.resume;
+        delete state.resume;
+        go(resume && pages().includes(resume) ? resume : 'categories');
+        return;
+      }
+      if (page==='summary') {
+        if (!context) {if(save()) dialog.close();return;}
+        if (!currentDraftMatches()) {generateStories();return;}
+        go(state.requirements.approval ? 'approval' : 'stories');
+        return;
+      }
+      if (page==='approval') {
+        if (approved) {if(save()) context.done();return;}
+        const draft = state.requirements;
+        if (!draft.approver?.trim() || !currentDraftMatches()) {status.textContent='Review the catalogue and enter the approver.';return;}
+        const history = state.approvals ??= [];
+        draft.approval = {revision:history.length+1,by:draft.approver.trim(),at:new Date().toISOString()};
+        history.push(structuredClone(draft));
+        if (!save()) {history.pop();delete draft.approval;return;}
+        render();return;
+      }
       go(pages()[pages().indexOf(page)+1]);
     };
     const step = el(body,'small');
     const title = el(body,'h2');
     title.id = 'report-heading';
     title.tabIndex = -1;
-    if (page === 'categories') {
+    if (page==='context') {
+      step.textContent='Reporting discovery · Context';
+      title.textContent='Who will use this report?';
+      el(body,'p','Identify the people making decisions from '+context.name+'. Enter one role per line.');
+      field('Actors',state,'actors').placeholder='Restaurant Manager';
+      field('What is the purpose of this report?',state,'purpose');
+      field('What decisions will it support?',state,'decisions');
+      next.textContent=state.resume ? 'Continue' : 'Choose categories';
+    } else if (page === 'categories') {
       step.textContent = '1 of 4 · Categories';
       title.textContent = 'What do stakeholders want to understand?';
       el(body,'p','Tick the categories to explore. You can return to change your selection.');
@@ -352,9 +541,16 @@
       notes.oninput = ()=>{state.notes=notes.value;save();};
       next.disabled = !state.formats.length || !state.devices.length;
       next.textContent = 'Review catalogue';
+      el(body,'small','Choose at least one format and one device to continue.');
+    } else if (page!=='summary') {
+      reviewStories(title,step);
     } else {
       step.textContent = 'Reporting discovery · Review';
       title.textContent = 'Business question catalogue';
+      if (context) {
+        el(body,'p',roles().join(', ')+'\nPurpose · '+state.purpose+'\nDecisions · '+state.decisions);
+        button(body,'Edit context',()=>{state.resume='summary';go('context');});
+      }
       button(body,'Edit categories and questions',()=>go('categories'));
       el(body,'h3','Presentation');
       el(body,'p',[state.formats.join(', '),state.devices.join(', '),state.notes].filter(Boolean).join('\n'));
@@ -373,15 +569,32 @@
         }
         button(card,'Edit response',()=>go('answer:'+q.id));
       }
-      next.textContent = 'Done';
+      next.textContent = !context ? 'Done' : currentDraftMatches() ?
+        (state.requirements.approval ? 'View approved requirements' : 'Review User Stories') : 'Generate reporting User Stories';
+      if (context && currentDraftMatches()) button(body,'Regenerate draft',generateStories);
+      if (context && state.requirements && !currentDraftMatches()) el(body,'p','The catalogue has changed. Generate a new draft for review.');
+      if (context) for (const previous of [...(state.approvals || []),state.previousDraft].filter(Boolean)) {
+        const history = el(body,'details');
+        const a = previous.approval;
+        el(history,'summary',a ? 'Approved revision '+a.revision+' · '+a.by+' · '+new Date(a.at).toLocaleDateString('en-GB') : 'Previous draft');
+        for (const s of previous.stories) {
+          const card = el(history,'article');
+          el(card,'strong',s.id+(s.include ? '' : ' · Excluded'));
+          el(card,'p','As the '+s.actor+', I want '+s.need+', so that I '+s.benefit);
+          el(card,'small',sourceLabel(s,previous.input));
+          for (const r of s.rules) el(card,'p',r.question+' '+r.answer);
+        }
+        shared(history,previous.input);
+      }
     }
     title.focus();
     body.scrollTop = 0;
   }
   function start(saved) {
     state = structuredClone(saved || {
-      categories:[], dismissed:[], custom:{}, answers:{}, formats:[], devices:[], page:'categories'
+      categories:[], dismissed:[], custom:{}, answers:{}, formats:[], devices:[], page:context ? 'context' : 'categories'
     });
+    if (context && !ready() && state.page!=='context') {state.resume=state.page;state.page='context';}
     dirty = false;
     render();
   }

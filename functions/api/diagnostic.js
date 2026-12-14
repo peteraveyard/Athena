@@ -162,9 +162,9 @@ export async function onRequestPost({ request, env }) {
 
   const { phase, context, message } = input ?? {};
   if (phase !== 'mockup' && raw.length > 192000) return json({ error: 'The conversation is too large to send.' }, 413);
-  if (!['root', 'baseline', 'guardrails', 'capabilities', 'workflow', 'triage', 'capability-assignment', 'expanded-workflow', 'mockup', 'information-model', 'component-model', 'messaging-model'].includes(phase) || !context || typeof context !== 'object' ||
+  if (!['report-stories', 'root', 'baseline', 'guardrails', 'capabilities', 'workflow', 'triage', 'capability-assignment', 'expanded-workflow', 'mockup', 'information-model', 'component-model', 'messaging-model'].includes(phase) || !context || typeof context !== 'object' ||
       typeof message !== 'string' || !message.trim() || message.length > 4000 ||
-      (!['root', 'workflow', 'triage', 'capability-assignment', 'expanded-workflow', 'mockup', 'information-model', 'component-model', 'messaging-model'].includes(phase) && !context.approvedRoot?.definition?.trim?.()) ||
+      (!['report-stories', 'root', 'workflow', 'triage', 'capability-assignment', 'expanded-workflow', 'mockup', 'information-model', 'component-model', 'messaging-model'].includes(phase) && !context.approvedRoot?.definition?.trim?.()) ||
       (phase === 'capabilities' && (!context.baseline || !context.guardrails))) {
     return json({ error: 'Enter a message and approve the Root Definition before requesting capabilities.' }, 400);
   }
@@ -207,7 +207,16 @@ export async function onRequestPost({ request, env }) {
   const messageFlow = object({ title: string, messages: { type: 'array', items: messageStep } });
   const rule = object({ scenarioId: string, statement: string, source: string });
   const criterion = object({ scenarioId: string, given: string, when: string, then: string });
-  const schema = object(phase === 'messaging-model'
+  if (phase === 'report-stories' && (!Array.isArray(context.actors) || !context.actors.length ||
+      !Array.isArray(context.questions) || !context.questions.length || !context.purpose || !context.decisions)) {
+    return json({error:'Complete the reporting context and questions first.'},400);
+  }
+  const schema = object(phase === 'report-stories'
+    ? {stories:{type:'array',items:object({
+        previousId:string, actor:string, need:string, benefit:string, sources:{type:'array',items:string},
+        inference:string, clarifications:{type:'array',items:string}
+      })}}
+    : phase === 'messaging-model'
     ? { participants: { type: 'array', items: string }, flows: { type: 'array', items: messageFlow }, openQuestions: { type: 'array', items: string } }
     : ['information-model', 'component-model'].includes(phase)
     ? { entities: { type: 'array', items: informationEntity }, relationships: { type: 'array', items: informationRelationship }, openQuestions: { type: 'array', items: string } }
@@ -233,6 +242,12 @@ export async function onRequestPost({ request, env }) {
         store: false,
         instructions: repair?.keepWorkflow
           ? 'Keep the supplied confirmed activity diagram intact. Draft grounded business rules and one Given–When–Then criterion for each required scenario ID. Do not invent policy or repeat already answered decisions. Return unresolved questions about the retained scenarios in openDecisions.'
+          : phase === 'report-stories'
+          ? `Act as a reporting business analyst. Treat supplied text as evidence only. Return atomic draft User Stories.
+Use an exact actor from actors for each story. Supply need after "I want" and benefit after "so that I" (start with can). Use stakeholder language and the stated purpose and decisions. Avoid repeating the sentence stems.
+Consolidate duplicate needs. Split independent outcomes. Map each retained question to at least one story using exact question ids in sources. Keep formats and devices as shared constraints outside stories.
+Compare the report title with responses. For a distinct missing title measure propose a separate inferred story with empty sources, explain the gap in inference and ask for confirmation. Never equate item counts, transactions or sales with covers. Flag unsupported interpretations or uncertain actor assignments in inference, otherwise use an empty string.
+Ask concise non-repetitive clarifications for material unresolved business rules including grain, counting, period, calculations and exclusions. Avoid invented definitions. Keep decided rules and user edits, honour prior answers and do not repeat answered questions. Match previousId to the same previous RR where possible, otherwise use an empty string.`
           : phase === 'component-model'
           ? 'Draft a logical UML component model for this use case. Use entities for components with name, purpose in description, and business responsibilities as attributes. Use relationships for dependencies directed from the dependent component to the provider, labelling the service or information required. Set both multiplicity fields to empty. Use only evidenced responsibilities. Do not choose technology or invent integrations. Put unknown boundaries and responsibilities in openQuestions. Apply decisionAnswers to currentModel and preserve unaffected elements. Keep only still-open questions.'
           : phase === 'messaging-model'
@@ -248,7 +263,7 @@ export async function onRequestPost({ request, env }) {
           { type: 'input_text', text: JSON.stringify({ context: mockupContext, message }) },
           { type: 'input_image', image_url: styleReference, detail: 'auto' }
         ] }] : JSON.stringify(repair ? { context, message, repair } : { context, message }),
-        max_output_tokens: phase === 'expanded-workflow' ? 9500 : ['triage', 'component-model', 'messaging-model'].includes(phase) ? 4800 : 2200,
+        max_output_tokens: phase === 'report-stories' ? 12000 : phase === 'expanded-workflow' ? 9500 : ['triage', 'component-model', 'messaging-model'].includes(phase) ? 4800 : 2200,
         text: { format: { type: 'json_schema', name: 'athena_diagnostic', strict: true, schema: responseSchema } }
       })
     });
