@@ -2799,6 +2799,7 @@
             labels[8]='User Stories finalised';
             intake.textContent='Your User Stories are saved. You can review deferred questions in the summary.';
           }
+          if (!byId('chart-prompt').hidden) intake.textContent = 'Ask for a bar chart, line chart, pie chart or table. Include a story ID to change just one panel.';
           progress(labels, step);
           for (const [label,done] of models) {
             const row = element('li');
@@ -2875,6 +2876,7 @@
     if (isProblem) renderTasks(state);
     if (isCapability) renderCapabilityTasks();
     capabilityWorkspace.hidden = !isCapability;
+    byId('chart-prompt').hidden = true;
     promptForm.hidden = !isProblem && !isCapability;
     pendingArea.hidden = !isPending;
     resize?.disconnect();

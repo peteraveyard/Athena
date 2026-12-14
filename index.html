@@ -45,7 +45,7 @@
 #project-areas button[data-started="true"]{background:#dbeee4;color:#155638}
 #project-areas button[aria-pressed="true"]{border-color:#5b3aa4;box-shadow:inset 0 -2px #5b3aa4;font-weight:650}
 #pending-area h2{margin:0 0 8px}
-#diagnostic-prompt[hidden]{display:none}
+#chart-prompt[hidden],#diagnostic-prompt[hidden]{display:none}
 .shell{min-height:calc(100vh - 118px)}
 #workflow-intake{margin-bottom:14px}
 .workflow-top h2{margin:0 0 6px}
@@ -283,6 +283,11 @@ header #project-areas button[aria-pressed="true"]{border-color:#a78bec}
 <section id="diagnostic" aria-labelledby="diagnostic-heading">
 <h2 id="diagnostic-heading">Ask Athena</h2>
 <p id="workflow-intake" hidden></p>
+<form id="chart-prompt" hidden>
+<label>Your message<textarea id="chart-message" rows="4" maxlength="1000" required placeholder="Show this as a pie chart"></textarea></label>
+<button class="primary" type="submit">Send to Athena</button>
+<p role="status" id="chart-status"></p>
+</form>
 <form id="diagnostic-prompt">
 <label>Your message<textarea id="diagnostic-message" rows="6" maxlength="4000" required placeholder="Describe the business you want to model."></textarea></label>
 <button class="primary" id="diagnostic-send">Send to Athena</button>
@@ -546,9 +551,9 @@ render();
 <script src="diagnostic-ui.js?v=reporting"></script>
 <script src="project-storage.js?v=categories1"></script>
 <script src="capability-canvas.js?v=capability-links-1"></script>
-<script src="report-models.js?v=fields2"></script>
+<script src="report-models.js?v=chart1"></script>
 <script src="reporting.js?v=models1"></script>
-<script src="workflow-discovery.js?v=models1"></script>
+<script src="workflow-discovery.js?v=chart1"></script>
 <script src="handover.js?v=models1"></script>
 
 </body>

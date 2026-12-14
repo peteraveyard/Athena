@@ -136,6 +136,70 @@
       if (o.assumption) node(target,'div','Check · '+o.assumption,'attr s2');
     }
   }
+  const types=['Bar chart','Line chart','Pie chart','Table'];
+  const palette=['#5840af','#087e81','#cb6329','#4270be','#a03a78','#6a8022'];
+  function svg(parent,tag,attrs) {
+    const n=document.createElementNS('http://www.w3.org/2000/svg',tag);
+    for (const [key,value] of Object.entries(attrs)) n.setAttribute(key,value);
+    parent.append(n);return n;
+  }
+  function chartIssue(type,rows) {
+    if (type==='Pie chart' && (rows.some(r=>r.value<0) || !rows.some(r=>r.value>0)))
+      return 'A pie chart needs non-negative values and a positive total.';
+    if (type==='Line chart' && rows.length<2) return 'A line chart needs at least two points.';
+    return '';
+  }
+  const number=v=>v.toLocaleString('en-GB',{maximumFractionDigits:2});
+  function plot(card,p,type) {
+    const rows=p.rows;
+    const pie=type==='Pie chart';
+    const graph=svg(card,'svg',{role:'img','aria-label':type+' · '+p.title,viewBox:pie?'0 0 240 240':'0 0 510 245',
+      style:'display:block;width:100%;max-width:'+(pie?'230':'720')+'px;margin:14px auto'});
+    if (pie) {
+      const total=rows.reduce((n,r)=>n+r.value,0);
+      let offset=0;
+      rows.forEach((r,i)=>{
+        const portion=100*r.value/total;
+        if (portion>0) svg(graph,'circle',{cx:120,cy:120,r:56,fill:'none',stroke:palette[i%palette.length],
+          'stroke-width':112,pathLength:100,'stroke-dasharray':portion+' '+(100-portion),
+          'stroke-dashoffset':-offset,transform:'rotate(-90 120 120)'});
+        offset+=portion;
+      });
+      rows.forEach((r,i)=>{
+        const row=node(card,'div','','metric table');
+        const label=node(row,'span',r.label);
+        label.style.cssText='padding-left:9px;border-left:9px solid '+palette[i%palette.length];
+        node(row,'b',number(r.value)+' · '+number(100*r.value/total)+'%');
+      });
+    } else {
+      const low=Math.min(0,...rows.map(r=>r.value));
+      const high=Math.max(0,...rows.map(r=>r.value));
+      const y=value=>190-154*(value-low)/(high-low||1);
+      const points=rows.map((r,i)=>[44+i*422/(rows.length-1),y(r.value)]);
+      for(let i=0;i<=4;i++) {
+        const h=36+i*38.5;
+        svg(graph,'line',{x1:20,y1:h,x2:490,y2:h,stroke:'#dce2ee'});
+      }
+      svg(graph,'polyline',{points:points.map(pt=>pt.join(',')).join(' '),fill:'none',stroke:palette[0],'stroke-width':3});
+      points.forEach(([x,y],i)=>{
+        const r=rows[i];
+        svg(graph,'circle',{cx:x,cy:y,r:5,fill:palette[0],stroke:'white','stroke-width':2});
+        const label={'text-anchor':'middle','font-size':14,fill:'#172943',x};
+        svg(graph,'text',{...label,y:y-12,'font-weight':650}).textContent=number(r.value);
+        svg(graph,'text',{...label,y:219}).textContent=r.label.length>10?r.label.slice(0,9)+'…':r.label;
+      });
+      const values=node(card,'details');
+      node(values,'summary','View values');
+      rows.forEach(r=>node(values,'div',r.label+' · '+number(r.value)));
+    }
+  }
+  function requestedType(text) {
+    const matches=[...text.matchAll(/\b(bar|line|pie|table)(?:s|\s*(?:chart|graph)s?)?\b/gi)];
+    if (!matches.length) return null;
+    const reverse=/\b(instead of|rather than|in place of)\b/i.test(text);
+    const match=reverse ? matches[0] : matches.at(-1);
+    return types.find(t=>t.toLowerCase().startsWith(match[1].toLowerCase()));
+  }
   function mockup(host,draft,panels,format,device) {
     const input=draft.input;
     const frame=node(host,'div','','frame');
@@ -143,12 +207,16 @@
     const header=node(frame,'div','','heading');
     node(header,'strong',input.report);
     node(header,'span',[format,device,'Illustrative data'].filter(Boolean).join(' · '));
-    const chart=format==='Dashboard';
-    const grid=node(frame,'div','',chart?'panels':'');
+    const dashboard=format==='Dashboard';
+    const grid=node(frame,'div','',dashboard?'panels':'');
     for (const p of panels) {
       const card=node(grid,'div','','tile');
       node(card,'small',p.id+' · '+p.dimension);
       node(card,'h4',p.title+(p.unit?' ('+p.unit+')':''));
+      let type=['CSV','Excel'].includes(format) ? 'Table' : p.chartType || (dashboard?'Bar chart':'Table');
+      if (chartIssue(type,p.rows)) type='Table';
+      if (type==='Line chart' || type==='Pie chart') {plot(card,p,type);continue;}
+      const chart=type==='Bar chart';
       const max=Math.max(1,...p.rows.map(x=>Math.abs(x.value)));
       for (const r of p.rows) {
         const row=node(card,'div','',chart?'metric':'metric table');
@@ -214,6 +282,8 @@
     const draft=current ? state.requirements : null;
     const saved=models(state,current);
     const view=state.modelView;
+    const prompt=document.getElementById('chart-prompt');
+    prompt.hidden=true;
     const active=view || (['stories','rules','approval'].includes(state.page)?'stories':'questions');
     const nav=document.createElement('nav');
     nav.className='related-model-links';
@@ -253,7 +323,7 @@
     function commit(changes) {
       const previous=state.reportModels;
       state.reportModels={...m,approved:null,...changes};
-      if (save()) render();
+      if (save()) {render();return true;}
       else {state.reportModels=previous;message.textContent='Unable to save. Please retry.';}
     }
     const presentation=draft.input.presentation;
@@ -262,7 +332,7 @@
     function setModel(data) {
       const review={...m.review};
       delete review[view];
-      commit({[view]:data,review});
+      return commit({[view]:data,review});
     }
     if (view==='info') {
       const legacy=Array.isArray(state.reportModels?.info);
@@ -290,6 +360,12 @@
       else node(panel,'p',legacy?'Regenerate to replace the earlier question-based model with proposed fields and calculations.':'Derive typed source fields, grouping and calculations from the included User Stories.');
     } else if (view==='mockup') {
       const controls=node(panel,'div','','actionrow');
+      const input=document.getElementById('chart-message');
+      const feedback=document.getElementById('chart-status');
+      if (prompt.dataset.case!==context.id) {input.value='';prompt.dataset.case=context.id;}
+      feedback.textContent='';
+      prompt.hidden=false;
+      let requested=null, requestedIds=[];
       const generate=action(controls,m.mockup?'Regenerate report mockup':'Generate report mockup',async()=>{
         if (!code()) {message.textContent='Enter the AI access code in Project settings first.';return;}
         generate.disabled=true;
@@ -304,20 +380,74 @@
           if (!panels.every(p=>p?.title && p.rows?.length && p.rows.every(row=>Number.isFinite(row.value)))) {
             throw Error('Athena could not illustrate every story. Please retry.');
           }
-          setModel(panels);
+          const updated=panels.map(p=>{
+            const type=(requested && (!requestedIds.length || requestedIds.includes(p.id)) ? requested : null) || m.mockup?.find(old=>old.id===p.id)?.chartType;
+            return type && !chartIssue(type,p.rows) ? {...p,chartType:type} : p;
+          });
+          if (setModel(updated) && requested) {
+            input.value='';
+            feedback.textContent=updated.some(p=>(!requestedIds.length || requestedIds.includes(p.id)) && p.chartType!==requested)?'Some values could not be plotted in that format.':'Mockup generated.';
+          }
         } catch (error) {message.textContent=error.message;}
         finally {generate.disabled=false;}
       },true);
+      let target,format,device;
+      function applyChart(type,ids) {
+        if (generate.disabled || !panel.isConnected) return false;
+        if (ids.some(id=>!stories.some(s=>s.id===id))) {
+          feedback.textContent='That story ID is not in this report.';return false;
+        }
+        if (!m.mockup) {
+          if (!code()) {feedback.textContent='Enter the AI access code in Project settings first.';return false;}
+          requestedIds=ids;requested=type;generate.click();return false;
+        }
+        if (['CSV','Excel'].includes(format.value) && type!=='Table') {
+          feedback.textContent='This export preview uses a table. Choose a dashboard or PDF format for charts.';return false;
+        }
+        const chosen=p=>!ids.length || ids.includes(p.id);
+        const error=m.mockup.filter(chosen).map(p=>chartIssue(type,p.rows)).find(Boolean);
+        if (error) {feedback.textContent=error;return false;}
+        const changed=m.mockup.map(p=>chosen(p)?{...p,chartType:type}:p);
+        if (JSON.stringify(changed)===JSON.stringify(m.mockup)) {
+          feedback.textContent='Already displayed in that format.';return true;
+        }
+        state.previewFormat=format.value;state.previewDevice=device.value;
+        if (!setModel(changed)) return false;
+        feedback.textContent=type+' saved. The figures are unchanged.';
+        return true;
+      }
+      prompt.onsubmit=event=>{
+        event.preventDefault();
+        const text=input.value.trim();
+        const type=requestedType(text);
+        if (!type) {feedback.textContent='Try “Change to a line chart” or “Show RR-001 as a table”.';return;}
+        const ids=(text.match(/\b(?:RR|US)-\d+\b/gi)||[]).map(id=>id.toUpperCase());
+        if (applyChart(type,ids)) input.value='';
+      };
       if (m.mockup) {
         function chooser(label,values) {
           const box=node(node(controls,'label',label),'select');
           values.forEach(v=>box.add(new Option(v,v)));
           return box;
         }
-        const format=chooser('Format',presentation.formats);
-        const device=chooser('Device',presentation.devices);
+        format=chooser('Format',presentation.formats);
+        device=chooser('Device',presentation.devices);
+        if (presentation.formats.includes(state.previewFormat)) format.value=state.previewFormat;
+        if (presentation.devices.includes(state.previewDevice)) device.value=state.previewDevice;
+        if (m.mockup.length>1) target=chooser('Panel',['All panels',...m.mockup.map(p=>p.id)]);
+        const chart=chooser('Chart type',['Mixed',...types]);
+        chart.options[0].disabled=true;
+        function reflectType() {
+          const table=['CSV','Excel'].includes(format.value);
+          const chosen=m.mockup.filter(p=>!target?.selectedIndex || target.value===p.id);
+          const values=new Set(chosen.map(p=>p.chartType || (format.value==='Dashboard'?'Bar chart':'Table')));
+          chart.value=table?'Table':values.size===1?[...values][0]:'Mixed';
+          chart.disabled=table;
+        }
+        chart.onchange=()=>{if(!applyChart(chart.value,target?.selectedIndex?[target.value]:[])) reflectType();};
+        if(target) target.onchange=reflectType;
         const preview=node(panel,'div');
-        function draw() {preview.replaceChildren();mockup(preview,draft,m.mockup,format.value,device.value);}
+        function draw() {reflectType();preview.replaceChildren();mockup(preview,draft,m.mockup,format.value,device.value);}
         format.onchange=device.onchange=draw;draw();
       } else node(panel,'p','Generate an illustrative panel for each included story. Sample values are fictional.');
     } else {
