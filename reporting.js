@@ -337,13 +337,9 @@
       title.textContent = q.text;
       button(body,'Edit question',()=>editQuestion(q,title));
       const a = state.answers[q.id] ??= {};
-      field('What would answer this question for your organisation?',a,'answer');
-      field('What data would you need?',a,'data');
-      field('Does the data already exist in your system?',a,'availability',
+      field('What data do you need to answer this question?',a,'data');
+      field('Does this data exist?',a,'availability',
         ['Already available','Needs to be captured','Partly available','Unknown']);
-      field('Where is it held or how should it be captured?',a,'source');
-      field('Who owns or will own the data?',a,'owner');
-      el(body,'small','If a detail is unresolved, record what needs checking or who will confirm it.');
       next.textContent = q === all.at(-1) ? 'Choose presentation' : 'Next question';
     } else if (page === 'presentation') {
       step.textContent = '4 of 4 · Presentation';
@@ -367,8 +363,14 @@
         const card = el(body,'article');
         el(card,'small',categoryName(q.name)+' · '+q.id.split('-').at(-1));
         el(card,'h3',q.text);
-        el(card,'p',a.answer);
-        el(card,'p','Data · '+a.data+'\nAvailability · '+a.availability+'\nSource or capture · '+a.source+'\nOwner · '+a.owner);
+        el(card,'p','Data · '+(a.data || 'Unspecified')+'\nAvailability · '+(a.availability || 'Unknown'));
+        const previous = [['Answer',a.answer],['Source or capture',a.source],['Owner',a.owner]]
+          .filter(([,value])=>value);
+        if (previous.length) {
+          const notes = el(card,'details');
+          el(notes,'summary','Previously recorded details');
+          for (const [label,value] of previous) el(notes,'p',label+' · '+value);
+        }
         button(card,'Edit response',()=>go('answer:'+q.id));
       }
       next.textContent = 'Done';

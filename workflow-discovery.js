@@ -2670,7 +2670,7 @@
       intake.textContent = 'What questions should this report answer? Choose the relevant categories, then keep the questions that matter.';
       window.renderReportingCase(pendingArea, state.reporting, {
         save: reporting => selectedProblem()?.id === item.id && saveProblem({ ...problemState(), reporting }),
-        tasks: step => progress(['Select categories','Triage business questions','Define data, availability and ownership','Choose formats and devices','Review catalogue'], step),
+        tasks: step => progress(['Select categories','Triage business questions','Define data and availability','Choose formats and devices','Review catalogue'], step),
         done: () => { showUseCaseDiagram = true; useCaseCapabilityId = parent?.id ?? null; render(); }
       });
       return;
