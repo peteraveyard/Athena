@@ -2671,7 +2671,7 @@
       window.renderReportingCase(pendingArea, state.reporting, {
         name: useCaseName(item),
         save: reporting => selectedProblem()?.id === item.id && saveProblem({ ...problemState(), reporting }),
-        tasks: (step,open,finalised) => {
+        tasks: (step,open,finalised,deferred) => {
           const labels = ['Establish reporting context','Select categories','Triage business questions','Define data and availability','Choose formats and devices','Review catalogue','Generate reporting User Stories','Resolve business rules','Approve reporting requirements'];
           intake.textContent = step === 0 ? 'Who will use this report and what decisions will it support?' :
             step >= 6 ? 'Check each actor, reporting need and benefit against the original questions. Confirm any assumptions before approval.' :
@@ -2680,17 +2680,14 @@
             labels[7] = 'Business rules · '+open+' open';
             labels[8] = 'Finalise User Stories';
           }
+          if (deferred) labels[7]='Business rules · '+deferred+' deferred';
           if (step===labels.length && !finalised) intake.textContent='Reporting requirements approved for this revision.';
           if (finalised) {
             labels[8]='User Stories finalised';
-            intake.textContent='Your User Stories are saved. You can return to any outstanding questions later.';
+            intake.textContent='Your User Stories are saved. You can review deferred questions in the summary.';
           }
           progress(labels, step);
-          if (open && step===labels.length) {
-            const row = tasks.children[7];
-            row.dataset.status='pending';
-            row.firstChild.textContent='○';
-          }
+
         },
         done: () => { showUseCaseDiagram = true; useCaseCapabilityId = parent?.id ?? null; render(); }
       });

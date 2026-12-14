@@ -325,11 +325,15 @@
       message.textContent = error.message || 'Generation failed. Please retry.';
     } finally { form.inert = false; }
   }
-  function openRules(draft) {
+  // Derive deferral from the saved revision so earlier finalisations work without rewriting history.
+  function unansweredRules(draft) {
     return draft.stories.filter(s=>s.include).flatMap(s=>s.rules.filter(r=>!r.answer?.trim()));
   }
-  function showRule(card,rule) {
-    el(card,'p',rule.question+'\n'+(rule.answer?.trim() || 'Open · No decision recorded'));
+  function openRules(draft) {
+    return draft.approval ? [] : unansweredRules(draft);
+  }
+  function showRule(card,rule,finalised=false) {
+    el(card,'p',rule.question+'\n'+(rule.answer?.trim() || (finalised ? 'Deferred' : 'Open · No decision recorded')));
   }
   function finaliseStories() {
     const draft = state.requirements;
@@ -358,7 +362,8 @@
     title.textContent='User Story summary';
     step.textContent='Finalised · Revision '+a.revision+' · '+new Date(a.at).toLocaleString('en-GB')+(a.by?' · '+a.by:'');
     el(body,'p',draft.input.purpose+'\nDecisions · '+draft.input.decisions);
-    const outstanding = [];
+    const deferred = [];
+    const assumptions = [];
     for (const s of included) {
       const card = el(body,'article');
       el(card,'strong',s.id);
@@ -366,18 +371,19 @@
       const details = el(card,'details');
       el(details,'summary','Sources and decisions');
       el(details,'small',sourceLabel(s,draft.input));
-      if (s.inference && !s.confirmed) outstanding.push(s.id+' · Assumption to check · '+s.inference);
+      if (s.inference && !s.confirmed) assumptions.push(s.id+' · Assumption to check · '+s.inference);
       if (s.inference && s.confirmed) el(details,'p','Confirmed · '+s.inference);
       for (const r of s.rules) {
         if (r.answer?.trim()) showRule(details,r);
-        else outstanding.push(s.id+' · '+r.question);
+        else deferred.push(s.id+' · '+r.question);
       }
     }
     shared(body,draft.input);
-    if (outstanding.length) {
+    for (const [label,items] of [['Deferred business rules',deferred],['Assumptions to check',assumptions]]) {
+      if (!items.length) continue;
       const pending = el(body,'details');
-      el(pending,'summary','Open questions and assumptions ('+outstanding.length+')');
-      for (const item of outstanding) el(pending,'p',item);
+      el(pending,'summary',label+' ('+items.length+')');
+      for (const item of items) el(pending,'p',item);
     }
     el(body,'small','User Stories saved. Business rules can be reviewed separately.');
     button(body,'Start revision',()=>{delete draft.approval;delete draft.approver;go('stories');});
@@ -428,13 +434,13 @@
       if (next.disabled) status.textContent='Retain at least one story.';
       next.textContent='Review business rules';
     } else if (page==='rules') {
-      el(body,'p','Answer what you can. Leave any remaining questions blank to keep them open when you finalise your User Stories.');
+      el(body,'p','Answer what you can. When you finalise your User Stories, Athena will defer any unanswered questions.');
       const count = el(body,'small');
       count.setAttribute('role','status');
       function updateCount() {
         const n = openRules(draft).length;
         count.textContent = n ? n+' open question'+(n===1?'':'s')+' · You can return to these later.' : 'No open questions';
-        next.textContent = n ? 'Continue with open questions' : 'Review for approval';
+        next.textContent = n ? 'Continue and defer unanswered questions' : 'Review for approval';
       }
       updateCount();
       for (const s of included) {
@@ -443,7 +449,7 @@
         if (!s.rules.length) el(card,'p','No outstanding questions identified.');
         for (const r of s.rules) {
           const box = el(el(card,'label',r.question),'textarea');
-          box.rows=2;box.value=r.answer;box.placeholder='Optional · Leave open for later';
+          box.rows=2;box.value=r.answer;box.placeholder='Optional · Defer until later';
           box.oninput=()=>{r.answer=box.value;updateCount();save();};
         }
       }
@@ -452,7 +458,7 @@
       button(options,'Regenerate User Stories from decisions',generateStories);
 
     } else {
-      if (open) el(body,'p',open+' business-rule question'+(open===1?' remains':'s remain')+' open. Finalising the stories leaves these decisions unresolved.');
+      if (open) el(body,'p',open+' business-rule question'+(open===1?'':'s')+' will be deferred when you finalise these stories.');
       const revision = approved?.revision || (state.approvals?.length || 0)+1;
       el(body,'p','Revision '+revision+' · '+input.purpose+'\nDecisions · '+input.decisions);
       for (const s of draft.stories) {
@@ -461,7 +467,7 @@
         el(card,'p','As the '+s.actor+', I want '+s.need.trim().replace(/[.,]$/,'')+', so that I '+s.benefit.trim().replace(/\.$/,'')+'.');
         el(card,'small',sourceLabel(s,input));
         if (s.include && s.inference) el(card,'p','Confirmed · '+s.inference);
-        if (s.include) for (const rule of s.rules) showRule(card,rule);
+        if (s.include) for (const rule of s.rules) showRule(card,rule,!!approved);
       }
       shared(body,input);
       if (approved) {
@@ -509,7 +515,7 @@
       // Generated stories prove that catalogue review and generation have already happened.
       step = open ? 7 : 8;
     }
-    context.tasks(step,open,approval?.scope==='stories-only');
+    context.tasks(step,open,approval?.scope==='stories-only',approval ? unansweredRules(draft).length : 0);
   }
   function render() {
     page = pages().includes(state.page) ? state.page : 'categories';
@@ -690,7 +696,7 @@
           el(card,'strong',s.id+(s.include ? '' : ' · Excluded'));
           el(card,'p','As the '+s.actor+', I want '+s.need+', so that I '+s.benefit);
           el(card,'small',sourceLabel(s,previous.input));
-          for (const r of s.rules) showRule(card,r);
+          if (s.include) for (const r of s.rules) showRule(card,r,!!a);
         }
         shared(history,previous.input);
       }
