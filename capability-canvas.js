@@ -155,7 +155,16 @@
         open.textContent = input.value || 'View use cases';
         open.setAttribute('aria-label', open.textContent + ' · View use cases');
       };
-      open.addEventListener('click', () => window.athenaWorkflow.openCapabilityUseCases(capability.id));
+      open.addEventListener('click', () => {
+        // Earlier approved models can contain capabilities without identifiers.
+        if (!items[index].id) {
+          const next = items.slice();
+          next[index] = { ...next[index], id: crypto.randomUUID() };
+          window.athenaProjects.saveRootCanvas(next);
+          items = next;
+        }
+        window.athenaWorkflow.openCapabilityUseCases(items[index].id);
+      });
       edit.addEventListener('click', () => {
         open.hidden = true;
         input.hidden = false;

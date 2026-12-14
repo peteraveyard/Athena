@@ -69,10 +69,20 @@
       ? 'Redeem Voucher' : item.name);
   }
 
+  function diagramParent() {
+    if (!showUseCaseDiagram || !useCaseCapabilityId) return;
+    return window.athenaProjects.rootCanvasCapabilities().find(item => item.id === useCaseCapabilityId);
+  }
+
+  function visibleCases() {
+    return problemItems().filter(item => !showUseCaseDiagram || !useCaseCapabilityId ||
+      item.state.capabilityAssignment?.id === useCaseCapabilityId);
+  }
+
   function renderItems(isProblem) {
     itemRow.hidden = !isProblem;
     if (!isProblem) return;
-    const items = problemItems();
+    const items = visibleCases();
     const selected = selectedProblem()?.id;
     picker.replaceChildren(...items.map(item => {
       const link = element('button', useCaseName(item));
@@ -355,9 +365,8 @@
   }
 
   function renderUseCaseDiagram() {
-    const capability = window.athenaProjects?.rootCanvasCapabilities().find(item => item.id === useCaseCapabilityId);
-    const items = problemItems().filter(item => !useCaseCapabilityId ||
-      item.state.capabilityAssignment?.id === useCaseCapabilityId);
+    const capability = diagramParent();
+    const items = visibleCases();
     const heading = element('h2', 'Use Case Diagram');
     heading.id = 'use-case-diagram-title';
     heading.tabIndex = -1;
@@ -384,6 +393,30 @@
       diagram.append(element('p', capability ? 'No use cases are linked to this capability yet.' : 'No use cases yet.'));
     }
     pendingArea.append(diagram);
+    if (!capability) return;
+    const unlinked = problemItems().filter(item => !item.state.capabilityAssignment);
+    if (!unlinked.length) return;
+    const controls = element('div', '', 'actions');
+    const choices = element('select');
+    choices.setAttribute('aria-label', 'Unlinked use cases');
+    choices.add(new Option('Choose an unlinked use case', ''));
+    for (const item of unlinked) choices.add(new Option(useCaseName(item), item.id));
+    const attach = element('button', 'Link existing use case', 'primary');
+    attach.type = 'button';
+    attach.disabled = true;
+    choices.onchange = () => { attach.disabled = !choices.value; };
+    attach.onclick = () => {
+      if (requesting || diagramParent()?.id !== capability.id) return;
+      const current = problemItems();
+      const target = current.find(item => item.id === choices.value);
+      if (!target || target.state.capabilityAssignment) return;
+      const linked = current.map(item => item !== target ? item : {
+        ...item, state: { ...item.state, capabilityAssignment: { id: capability.id, confirmed: true } }
+      });
+      if (saveItems(linked, target.id)) render();
+    };
+    controls.append(choices, attach);
+    pendingArea.insertBefore(controls, diagram);
   }
 
   function relatedModelLinks() {
@@ -2988,6 +3021,8 @@
     if (requesting) return;
     nameInput.value = '';
     nameError.textContent = '';
+    const parent = diagramParent();
+    byId('new-problem-heading').textContent = parent ? 'New use case under ' + parent.name : 'New use case';
     nameDialog.showModal();
     nameInput.focus();
   });
@@ -3002,7 +3037,10 @@
     }
     inputDrafts.set(draftKey(), promptField.value);
     const id = crypto.randomUUID();
-    if (!saveItems([...items, { id, name, state: { ...emptyProblem, turns: [] } }], id)) {
+    const state = { ...emptyProblem, turns: [] };
+    const parent = diagramParent();
+    if (parent) state.capabilityAssignment = { id: parent.id, confirmed: true };
+    if (!saveItems([...items, { id, name, state }], id)) {
       nameError.textContent = 'Athena could not save the new problem situation.';
       return;
     }
