@@ -95,8 +95,45 @@
   const selected = () => guides.filter(([name]) => state.categories.includes(name));
   function questions([name,,...prompts]) {
     return [...prompts,...(state.custom[name] || [])].map((text,i) => ({
-      id:name+'-'+(i+1), text, name
+      id:name+'-'+(i+1), text:state.wording?.[name+'-'+(i+1)] ?? text, name
     }));
+  }
+  function editQuestion(q, label) {
+    const editor = el(document.body,'dialog');
+    editor.style.cssText = 'width:min(520px,94vw);border:1px solid #dce0eb;border-radius:14px;padding:24px;color:#172239';
+    editor.setAttribute('aria-label','Edit question');
+    const form = el(editor,'form');
+    const field = el(form,'label','Edit question');
+    const input = el(field,'textarea');
+    input.style.cssText = 'display:block;width:100%;margin:12px 0;padding:10px;font:inherit';
+    input.rows = 4;
+    input.value = q.text;
+    if (state.answers[q.id]) el(form,'p','Your existing answers will be kept. Check they still apply after editing.');
+    const alert = el(form,'p');
+    alert.setAttribute('role','alert');
+    const actions = el(form,'div','','actions');
+    button(actions,'Cancel',()=>editor.close());
+    const submit = el(actions,'button','Save question','primary');
+    submit.type = 'submit';
+    input.oninput = () => { submit.disabled = !input.value.trim(); };
+    form.onsubmit = event => {
+      event.preventDefault();
+      const text = input.value.trim();
+      if (!text) return;
+      const previous = state.wording;
+      state.wording = {...previous, [q.id]:text};
+      if (!save()) {
+        state.wording = previous;
+        alert.textContent = 'Could not save this question. Please retry.';
+        return;
+      }
+      q.text = text;
+      label.textContent = text;
+      editor.close();
+    };
+    editor.onclose = () => editor.remove();
+    editor.showModal();
+    input.focus();
   }
   const retained = () => selected().flatMap(questions).filter(q => !state.dismissed.includes(q.id));
   function toggle(list,key,on) {
@@ -166,10 +203,15 @@
         next.disabled = last && !retained().length;
         next.textContent = name === 'Other' && !questions(guide).length && retained().length ? 'Skip Other' : last ? 'Answer questions ('+retained().length+')' : 'Next category';
       }
-      questions(guide).forEach(q=>pick(list,q.text,'',!state.dismissed.includes(q.id),on=>{
-        toggle(state.dismissed,q.id,!on);
-        count();
-      }));
+      questions(guide).forEach(q=>{
+        const row = el(list,'div');
+        row.style.cssText = 'display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;overflow-wrap:anywhere';
+        pick(row,q.text,'',!state.dismissed.includes(q.id),on=>{
+          toggle(state.dismissed,q.id,!on);
+          count();
+        });
+        button(row,'Edit',()=>editQuestion(q,row.querySelector('label span')));
+      });
       count();
       const extra = el(body,'input');
       extra.type = 'text';
@@ -188,6 +230,7 @@
       const q = all.find(q=>page==='answer:'+q.id);
       step.textContent = '3 of 4 · '+q.name+' · Question '+(all.indexOf(q)+1)+' of '+all.length;
       title.textContent = q.text;
+      button(body,'Edit question',()=>editQuestion(q,title));
       const a = state.answers[q.id] ??= {};
       field('What would answer this question for your organisation?',a,'answer');
       field('What data would you need?',a,'data');
