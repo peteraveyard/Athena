@@ -36,6 +36,10 @@
     .rm .entity>strong{display:block;padding:9px 12px;background:#e3eaf5}
     .rm .attr{padding:10px 12px;border-top:1px solid #c8d4e5}
     .rm .attr span{display:block;font-size:13px;margin-top:4px}
+    .rm .story-thumb{height:120px;overflow:hidden;text-align:left;background:#eff2fa;color:#182944;border:1px solid #ced6e7;cursor:pointer;width:100%}
+    .rm .story-thumb span{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+    .rm .story-thumb strong{color:#5536a4;display:block;font-size:12px}
+    .rm .story-thumb .mini{display:block;background:white;border-left:3px solid #7350bd;padding:4px 6px;margin:3px 0;font-size:11px;line-height:1.35}
     .rm .snippet{height:120px;overflow:hidden;pointer-events:none}
     .rm .snippet>div{width:660px;transform:scale(.27);transform-origin:top left}
     .rm .actionrow{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:12px 0}
@@ -582,10 +586,29 @@
         node(panel,'p','Finalise the User Stories before approving this assessment.');
         action(panel,'Review User Stories',()=>visit('stories'));
       }
-      storyCards(panel,draft);
+      if (presentation.notes) node(panel,'p','Presentation · '+presentation.notes);
       acceptance(panel,draft,m,commit,code);
       assessment(panel,draft,m.info?.fields || []);
       node(panel,'h3','Review models');
+      const storyRow=node(panel,'div','','tile review');
+      const preview=action(storyRow,'',()=>visit('stories'));
+      preview.className='story-thumb';
+      preview.setAttribute('aria-label','Open User Stories preview');
+      for (const s of stories.slice(0,2)) {
+        const mini=node(preview,'span','','mini');
+        node(mini,'strong',s.id+' · '+s.actor);
+        if (stories.length===1) {
+          node(mini,'span','As the '+s.actor);
+          node(mini,'span','I want '+s.need);
+          node(mini,'span','So that I '+s.benefit);
+        } else node(mini,'span','I want '+s.need);
+      }
+      const storyLink=node(storyRow,'div');
+      action(storyLink,'User Stories',()=>visit('stories'));
+      const approval=draft.approval;
+      node(storyLink,'p',stories.length+(stories.length===1?' story':' stories')+' · '+
+        (approval ? (approval.scope==='stories-only'?'Finalised':'Approved')+' · Revision '+approval.revision : 'Draft'));
+
       for (const key of ['mockup','info']) {
         const row=node(panel,'div','','tile review');
         const thumb=node(row,'div','','snippet');
