@@ -64,7 +64,7 @@
   }
   function save() {
     dirty = context ? !context.save(structuredClone(state)) : !saveDiagnostic({...diagnosticState, reporting: structuredClone(state)});
-    status.textContent = dirty ? 'Save failed. Retry before closing.' : 'Saved to project';
+    if (status?.isConnected) status.textContent = dirty ? 'Save failed. Retry before closing.' : 'Saved to project';
     if (!dirty && context) refreshTasks();
     return !dirty;
   }
@@ -540,6 +540,7 @@
       ...retained().map(q=>'answer:'+q.id),'presentation','summary',...(context ? ['stories','rules','approval'] : [])];
   }
   function go(target) {
+    delete state.modelView;
     state.page = target;
     if (save()) render();
   }
@@ -564,10 +565,22 @@
       // Generated stories prove that catalogue review and generation have already happened.
       step = open ? 7 : 8;
     }
-    context.tasks(step,open,approval?.scope==='stories-only',approval ? unansweredRules(draft).length : 0);
+    context.tasks(step,open,approval?.scope==='stories-only',approval ? unansweredRules(draft).length : 0,
+      window.reportModels.progress(state,!!draft));
   }
   function render() {
-    page = pages().includes(state.page) ? state.page : 'categories';
+    page = pages().includes(state.page) ? state.page : "categories";
+    if (context) {
+      const modelView = window.reportModels.mount({
+        host:dialog, state, context, save, render, current:!!currentDraftMatches(),
+        open: target=>{delete state.modelView;go(target);},
+        code:()=>accessField.value.trim()
+      });
+      if (modelView) {
+        refreshTasks();
+        return;
+      }
+    }
     if (context && !ready() && page!=='context') {
       state.resume=page;
       page='context';

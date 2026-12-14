@@ -179,8 +179,11 @@ section{margin:16px 0}h2,h3,h4,p{margin:0 0 10px}button,input{font:inherit}
   }
 
   function download(data, diagrams) {
-    const files = packageUseCase(data, diagrams);
-    const slug = data.useCase.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'use-case';
+    downloadFiles(data.useCase.name, packageUseCase(data, diagrams));
+  }
+
+  function downloadFiles(name, files) {
+    const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'use-case';
     const url = URL.createObjectURL(zip(files));
     const link = document.createElement('a');
     link.href = url;
@@ -191,5 +194,5 @@ section{margin:16px 0}h2,h3,h4,p{margin:0 0 10px}button,input{font:inherit}
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
-  window.athenaHandover = { download };
+  window.athenaHandover = { download, downloadFiles };
 })();

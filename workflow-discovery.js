@@ -163,6 +163,7 @@
       if (requirements) {
         delete requirements.approval;
         delete requirements.approver;
+        delete next.reporting.modelView;
         requirements.editingRevision = true;
         if (['stories','rules','approval','summary'].includes(next.reporting.page)) next.reporting.page='stories';
       }
@@ -2773,7 +2774,7 @@
     if (item.type === 'Reporting') {
       intake.textContent = 'What questions should this report answer? Choose the relevant categories, then keep the questions that matter.';
       window.renderReportingCase(pendingArea, state.reporting, {
-        name: useCaseName(item),
+        name: useCaseName(item), id:item.id, capability:parent?.name || '',
         pendingStories: item.state.manualStories ?? [],
         save: reporting => {
           if (selectedProblem()?.id !== item.id) return false;
@@ -2783,7 +2784,7 @@
           if (saved) renderItems(true);
           return saved;
         },
-        tasks: (step,open,finalised,deferred) => {
+        tasks: (step,open,finalised,deferred,models) => {
           const labels = ['Establish reporting context','Select categories','Triage business questions','Define data and availability','Choose formats and devices','Review catalogue','Generate reporting User Stories','Resolve business rules','Approve reporting requirements'];
           intake.textContent = step === 0 ? 'Who will use this report and what decisions will it support?' :
             step >= 6 ? 'Check each actor, reporting need and benefit against the original questions. Confirm any assumptions before approval.' :
@@ -2799,6 +2800,12 @@
             intake.textContent='Your User Stories are saved. You can review deferred questions in the summary.';
           }
           progress(labels, step);
+          for (const [label,done] of models) {
+            const row = element('li');
+            row.dataset.status = done ? 'done' : 'pending';
+            row.append(element('span',done?'✓':'●','workflow-task-mark'),element('span',label));
+            tasks.append(row);
+          }
 
         },
         done: () => { showUseCaseDiagram = true; useCaseCapabilityId = parent?.id ?? null; render(); }
