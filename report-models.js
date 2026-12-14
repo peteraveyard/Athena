@@ -1,5 +1,5 @@
 (() => {
-  const tabs = {questions:'Business Questions', stories:'User Stories', mockup:'Report Mockup', info:'Information Model', impact:'Impact Assessment'};
+  const tabs = {questions:'Business Questions', stories:'User Stories', criteria:'Acceptance Criteria', mockup:'Report Mockup', info:'Information Model', impact:'Impact Assessment'};
   const statuses = ['Already available','Needs to be captured','Partly available','Unknown'];
   const css = `
     .rm{font:15px/1.5 system-ui;color:#172239;overflow-wrap:anywhere}
@@ -279,10 +279,10 @@
     const p=draft.input.presentation;
     node(host,'p','Presentation · '+[...p.formats,...p.devices,p.notes].filter(Boolean).join(' · '));
   }
-  function showCriteria(host,criteria) {
-    node(host,'h3','Acceptance criteria');
+  function showCriteria(host,criteria,exporting=false) {
+    if (exporting) node(host,'h3','Acceptance criteria');
     if (!criteria) {
-      node(host,'p','This earlier assessment does not include acceptance criteria.');
+      node(host,'p',exporting?'This earlier assessment does not include acceptance criteria.':'Generate criteria from the included stories or write them manually.');
       return;
     }
     node(host,'small',criteria.approved?'Approved · '+new Date(criteria.approved).toLocaleString('en-GB'):'Draft · Review the proposed outcomes before approval.');
@@ -395,7 +395,7 @@
     node(report,'p',[ctx.capability,'Revision '+draft.approval.revision,'Impact assessment approved '+m.approved].filter(Boolean).join(' · '));
     node(report,'p',draft.input.purpose+' · '+draft.input.decisions);
     storyCards(report,draft);
-    showCriteria(report,m.criteria);
+    showCriteria(report,m.criteria,true);
     node(report,'h3','Business rules');
     for (const s of selections(draft)) {
       for (const r of s.rules) if (r.answer?.trim()) node(report,'p',s.id+' · '+r.question+' '+r.answer);
@@ -469,7 +469,10 @@
       delete review[view];
       return commit({[view]:data,review});
     }
-    if (view==='info') {
+    if (view==='criteria') {
+      acceptance(panel,draft,m,commit,code);
+      action(panel,'Back to impact assessment',()=>visit('impact'));
+    } else if (view==='info') {
       const legacy=Array.isArray(state.reportModels?.info);
       const generate=action(panel,m.info || legacy?'Regenerate information model':'Generate information model',async()=>{
         if (!code()) {message.textContent='Enter the AI access code in Project settings first.';return;}
@@ -587,7 +590,6 @@
         action(panel,'Review User Stories',()=>visit('stories'));
       }
       if (presentation.notes) node(panel,'p','Presentation · '+presentation.notes);
-      acceptance(panel,draft,m,commit,code);
       assessment(panel,draft,m.info?.fields || []);
       node(panel,'h3','Review models');
       const storyRow=node(panel,'div','','tile review');
@@ -608,6 +610,23 @@
       const approval=draft.approval;
       node(storyLink,'p',stories.length+(stories.length===1?' story':' stories')+' · '+
         (approval ? (approval.scope==='stories-only'?'Finalised':'Approved')+' · Revision '+approval.revision : 'Draft'));
+
+      const criteriaRow=node(panel,'div','','tile review');
+      const openCriteria=()=>visit('criteria');
+      const thumb=action(criteriaRow,'',openCriteria);
+      thumb.className='story-thumb';
+      thumb.setAttribute('aria-label','Open Acceptance Criteria preview');
+      const goal=m.criteria?.items[0];
+      const mini=node(thumb,'span','','mini');
+      node(mini,'strong',goal ? goal.id+' · '+goal.title : 'Acceptance Criteria');
+      if (goal) {
+        for (const key of clauses) node(mini,'span',key[0].toUpperCase()+key.slice(1)+' '+goal[key]);
+      } else node(mini,'span','Create criteria');
+      const criteriaLink=node(criteriaRow,'div');
+      action(criteriaLink,tabs.criteria,openCriteria);
+      const count=m.criteria?.items.length || 0;
+      node(criteriaLink,'p',count ? count+(count===1?' criterion':' criteria')+' · '+
+        (m.criteria.approved?'Approved':'Draft') : 'Not started');
 
       for (const key of ['mockup','info']) {
         const row=node(panel,'div','','tile review');
