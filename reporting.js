@@ -200,32 +200,68 @@
   const selected = () => catalogue().filter(c=>state.categories.includes(c.id))
     .map(c=>guides.find(([key])=>key===c.id) || [c.id,c.hint]);
   function questions([name,,...prompts]) {
-    return [...prompts,...(state.custom[name] || [])].map((text,i) => ({
+    const rows = [...prompts,...(state.custom[name] || [])].map((text,i) => ({
       id:name+'-'+(i+1), text:state.wording?.[name+'-'+(i+1)] ?? text, name
     }));
+    // Keep persisted question IDs independent of display order.
+    const order = state.questionOrder?.[name];
+    if (!order) return rows;
+    const rank = new Map(order.map((id,i)=>[id,i]));
+    return rows.sort((a,b)=>(rank.get(a.id) ?? Infinity)-(rank.get(b.id) ?? Infinity));
   }
   function editQuestion(q, label) {
+    const adding = !label;
+    const heading = adding ? 'Add question' : 'Edit question';
     const editor = el(document.body,'dialog');
     editor.style.cssText = 'width:min(520px,94vw);border:1px solid #dce0eb;border-radius:14px;padding:24px;color:#172239';
-    editor.setAttribute('aria-label','Edit question');
+    editor.setAttribute('aria-label',heading);
     const form = el(editor,'form');
-    const field = el(form,'label','Edit question');
+    const field = el(form,'label',heading);
     const input = el(field,'textarea');
     input.style.cssText = 'display:block;width:100%;margin:12px 0;padding:10px;font:inherit';
     input.rows = 4;
-    input.value = q.text;
-    if (state.answers[q.id]) el(form,'p','Your existing answers will be kept. Check they still apply after editing.');
+    input.value = adding ? '' : q.text;
+    if (adding) el(form,'p','This question will come next in '+categoryName(q.name)+'. Your current answer will be kept.');
+    if (!adding && state.answers[q.id]) el(form,'p','Your existing answers will be kept. Check they still apply after editing.');
     const alert = el(form,'p');
     alert.setAttribute('role','alert');
     const actions = el(form,'div','','actions');
     button(actions,'Cancel',()=>editor.close());
     const submit = el(actions,'button','Save question','primary');
     submit.type = 'submit';
+    submit.disabled = adding;
     input.oninput = () => { submit.disabled = !input.value.trim(); };
     form.onsubmit = event => {
       event.preventDefault();
       const text = input.value.trim();
       if (!text) return;
+      if (adding) {
+        const guide = selected().find(([id])=>id===q.name);
+        const rows = questions(guide);
+        const normal = value=>value.trim().replace(/\s+/g,' ').toLowerCase();
+        const match = rows.find(row=>normal(row.text)===normal(text));
+        if (match && !state.dismissed.includes(match.id)) {
+          alert.textContent = 'This question is already included in this category.';
+          return;
+        }
+        const before = state;
+        state = structuredClone(before);
+        const id = match?.id ?? q.name+'-'+(rows.length+1);
+        if (match) toggle(state.dismissed,id,false);
+        else (state.custom[q.name] ??= []).push(text);
+        const order = rows.map(row=>row.id).filter(key=>key!==id);
+        order.splice(order.indexOf(q.id)+1,0,id);
+        (state.questionOrder ??= {})[q.name] = order;
+        if (!save()) {
+          state = before;
+          alert.textContent = 'Could not save this question. Please retry.';
+          return;
+        }
+        editor.close();
+        render();
+        status.textContent = match ? 'Question restored. It will come next.' : 'Question added. It will come next.';
+        return;
+      }
       const previous = state.wording;
       state.wording = {...previous, [q.id]:text};
       if (!save()) {
@@ -645,7 +681,9 @@
       const q = all.find(q=>page==='answer:'+q.id);
       step.textContent = '3 of 4 · '+categoryName(q.name)+' · Question '+(all.indexOf(q)+1)+' of '+all.length;
       title.textContent = q.text;
-      button(body,'Edit question',()=>editQuestion(q,title));
+      const actions = el(body,'div','','actions');
+      button(actions,'Edit question',()=>editQuestion(q,title));
+      button(actions,'Add question',()=>editQuestion(q));
       const a = state.answers[q.id] ??= {};
       field('What data do you need to answer this question?',a,'data');
       field('Does this data exist?',a,'availability',
