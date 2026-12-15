@@ -361,7 +361,7 @@
     picker.replaceChildren(...items.map(item => {
       const link = element('button', useCaseName(item));
       const status=delivery(item).status;
-      if(status!=='In progress') link.append(badge(status));
+      if(!showUseCaseDiagram && status!=='In progress') link.append(badge(status));
       link.type = 'button';
       link.disabled = requesting;
       if (item.id === selected) link.setAttribute('aria-current', 'true');
@@ -645,7 +645,14 @@
       ...(state.reporting?.actors || '').split(/[\n,;]+/),
       ...allStories(item).filter(s=>s.include!==false).map(s=>s.actor)
     ];
-    return [...new Set(roles.filter(Boolean).map(r=>r.trim().replace(/\s+/g,' ')).filter(Boolean))];
+    // Normalise diagram labels only. Preserve the original wording in saved stories.
+    const unique=new Map();
+    for(const role of roles.filter(Boolean)) {
+      const name=role.normalize('NFKC').replace(/[\u200B-\u200D\uFEFF]/g,'').trim().replace(/\s+/g,' ')
+        .replace(/^(restaurant|restuarant|resturant|restrant|restaraunt) manager$/i,'Restaurant Manager');
+      if(name) unique.set(name.toLowerCase(),name);
+    }
+    return [...unique.values()];
   }
 
   function editAssociations(item) {
@@ -724,7 +731,7 @@
       edit.setAttribute('aria-label',edit.textContent+' for '+useCaseName(item));
       edit.onclick=()=>editAssociations(item);
       const meta=element('div','','uc-meta');
-      meta.append(badge(delivery(item).status),edit);
+      meta.append(edit);
       row.append(open,meta);
       cases.append(row);
       nodes.set(item.id,open);
