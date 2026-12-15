@@ -85,7 +85,7 @@ section{margin:16px 0}h2,h3,h4,p{margin:0 0 10px}button,input{font:inherit}
       diagrams.map(({ heading, node }) => {
         node.querySelectorAll('select').forEach(select => select.closest('label')?.remove());
         node.querySelectorAll('input').forEach(input => input.setAttribute('value', input.value));
-        node.querySelectorAll('[id]').forEach(item => item.removeAttribute('id'));
+        node.querySelectorAll('[id]').forEach(item => {if(!item.id.startsWith('analyser-screen-')) item.removeAttribute('id');});
         return '<section>' + (heading ? '<h2>' + escape(heading) + '</h2>' : '') + node.outerHTML + '</section>';
       }).join('') + '</main></html>';
   }
@@ -175,6 +175,7 @@ section{margin:16px 0}h2,h3,h4,p{margin:0 0 10px}button,input{font:inherit}
       state.messagingModel.flows.map(flow => ({ heading: flow.title,
         node: diagrams.messaging({ ...state.messagingModel, flows: [flow] }) }))));
     if (state.mockupDraft?.states.length) files.set('diagrams/mockup.html', html(title + ' — mockup',
+      state.mockupDraft.spectrum ? [{heading:'',node:diagrams.mockup(state.mockupDraft)}] :
       state.mockupDraft.states.map(screen => ({ heading: screen.title,
         node: diagrams.mockup({ ...state.mockupDraft, states: [screen] }) }))));
     const reference = state.mockupStyleReference?.dataUrl;

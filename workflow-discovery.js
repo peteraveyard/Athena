@@ -1502,7 +1502,7 @@
       label.textContent = String(value).length > length ? String(value).slice(0, length - 1) + '…' : value;
       svg.append(label);
     }
-    if(item.key==='mockup' && model.spectrum) return spectrum(model);
+    if(item.key==='mockup' && model.spectrum) return spectrum(model,model.states.find(s=>s.kind==='spectrum')?false:model.states[0]?.kind==='setup'?model.states[0]:false);
     if (item.key === 'mockup') {
       const state = model.states[0];
       rect(22, 8, 196, 112, '#ffffff');
@@ -1898,12 +1898,14 @@
     const message = element('p', styleReferenceMessage, 'mockup-upload-status');
     message.setAttribute('role', 'status');
     pendingArea.append(message);
+    if(state.mockupDraft?.spectrum && state.mockupDraft.sourceKey!==mockupKey(state,currentExpansion(state)))
+      pendingArea.append(element('p','This preview predates the current requirements or has no coverage record. Select Rebuild mockup to refresh it.'));
     if (state.mockupDraft) pendingArea.append(mockupPreview(state.mockupDraft));
     if(needsSpectrum(state) && !state.mockupDraft?.spectrum) {
       const preview=element('button',reference?'Build spectrum from style guide':'Use spectrum analyser layout','primary');
       preview.disabled=requesting;
       preview.onclick=()=>{
-        if(reference) return buildMockup(state);
+        if(reference || accessField.value) return buildMockup(state);
         const mockupDraft={title:'Spectrum analyser',spectrum:{},states:analyserStates([])};
         if(saveProblem({...state,mockupDraft,impactAssessment:{items:{},...state.impactAssessment,approved:false}})) render();
       };
@@ -1957,10 +1959,18 @@
     });
   }
 
+  function mockupKey(state,expansion){
+    const raw=JSON.stringify([storyContext(state),liveCriteria(state)?.items,state.enabledModels,
+      enabled(state,'workflow') && [state.brief,state.diagram,state.triage,expansion?.workflow,expansion?.criteria,expansion?.rules]]);
+    let hash=2166136261;
+    for(let i=0;i<raw.length;i++) hash=Math.imul(hash^raw.charCodeAt(i),16777619);
+    return raw.length+'-'+hash;
+  }
+
   async function requestMockup(state, expansion, message) {
     const response = await fetch('/api/diagnostic', {
       method: 'POST',
-      signal: AbortSignal.timeout(55000),
+      signal: AbortSignal.timeout(150000),
       headers: { 'Content-Type': 'application/json', 'X-Athena-Access-Code': accessField.value },
       body: JSON.stringify({ phase: 'mockup', message,
         context: { spectrumLayout:needsSpectrum(state) || !!state.mockupDraft?.spectrum, useCase: useCaseName(selectedProblem()), brief: enabled(state,'workflow')?state.brief:'',
@@ -1976,9 +1986,13 @@
     }
     if(needsSpectrum(state) || state.mockupDraft?.spectrum) {
       mockupDraft.spectrum=state.mockupStyleReference ? (mockupDraft.spectrum || {plot:mockupDraft.style?.panel,mix:mockupDraft.accent}) : {};
-      const requirements = JSON.stringify([storyContext(state),liveCriteria(state)?.items,
-        enabled(state,'workflow') && [state.brief,expansion?.workflow ?? state.diagram,expansion?.criteria]]);
-      mockupDraft.states=analyserStates(mockupDraft.states,/main[ -]mix[ -]bus|master[ -]bus/i.test(requirements));
+      const ids=storiesOf(state).map(s=>s.id);
+      if(!mockupDraft.states.every(s=>s.kind && Array.isArray(s.storyIds) && Array.isArray(s.rows)))
+        throw Error('The server returned an older mockup format. Refresh Athena and retry.');
+      for(const screen of mockupDraft.states) screen.storyIds=[...new Set(screen.storyIds.filter(id=>ids.includes(id)))];
+      mockupDraft.missing=ids.filter(id=>!mockupDraft.states.some(s=>s.storyIds.includes(id)));
+      mockupDraft.storyCount=ids.length;
+      mockupDraft.sourceKey=mockupKey(state,expansion);
     }
     return mockupDraft;
   }
@@ -2002,7 +2016,7 @@
     try {
       const mockupDraft = await requestMockup(state, expansion, 'Build a draft mockup with selectable screen states.');
       if (problemState() !== state || !saveProblem({ ...state, mockupDraft, impactAssessment:{items:{},...state.impactAssessment,approved:false} })) throw new Error('Athena could not save the draft mockup.');
-      styleReferenceMessage = 'Draft mockup saved with this use case.';
+      styleReferenceMessage = mockupDraft.missing?.length ? 'Partial draft saved. Review the unmapped User Stories below.' : 'Draft mockup saved with this use case.';
     } catch (error) {
       styleReferenceMessage = error.message;
     } finally {
@@ -2065,7 +2079,7 @@
     const line=(x1,y1,x2,y2,opacity,stroke=ink,extra={})=>add('line',{x1,y1,x2,y2,stroke,opacity,...extra});
     const x=f=>68+900*Math.log10(f/20)/3;
     const y=db=>154-db*5;
-    const lanes=setup ? analyserStates(draft.states)[0].rows : [];
+    const lanes=setup ? (setup.rows?.length?setup.rows:analyserStates(draft.states)[0].rows) : [];
     const height=setup ? 44+lanes.length*100 : 540;
     svg.setAttribute('viewBox','0 0 1000 '+height);
     add('rect',{width:1000,height,fill:bg,rx:draft.style?.corners==='square'?0:14});
@@ -2128,6 +2142,56 @@
     return svg;
   }
 
+  function analyserPanel(screen,theme){
+    const panel=element('div');
+    const put=(parent,tag,value,style)=>{
+      const node=element(tag,value);
+      node.style.cssText=style;
+      parent.append(node);
+      return node;
+    };
+    const colour=(v,fallback)=>/^#[a-f0-9]{6}$/i.test(v)?v:fallback;
+    const mix=colour(theme.mix,'#52e5d7'),ref=colour(theme.reference,'#ffbf56');
+    const rows=screen.kind==='setup'?[]:screen.rows;
+    const action=screen.kind!=='setup' && screen.primaryAction;
+    if(!rows.length&&!screen.fieldLabel&&!action&&!screen.feedback)return panel;
+    panel.style.cssText='background:#191d24;color:#eff4fa;padding:18px;border-radius:12px;display:grid;gap:12px;font:15px system-ui;overflow-wrap:anywhere';
+    const line='display:grid;grid-template-columns:minmax(100px,1fr) minmax(0,2fr);align-items:center;gap:14px;background:#252c36;padding:14px;border-radius:8px';
+    const pill='display:inline-block;border:1px solid #738299;border-radius:6px;padding:7px 12px;margin:3px;color:#fff';
+    if(screen.kind==='meters') put(panel,'strong','MAIN MIX     /     REFERENCE','white-space:pre;font-size:12px;letter-spacing:1px');
+    const extent=Math.max(3,...rows.map(r=>Math.abs(parseFloat(r.value))||0));
+    rows.forEach((r,index)=>{
+      const row=put(panel,'div','',line);
+      put(row,'strong',r.label,'font-size:15px');
+      const value=put(row,'div','','min-width:0');
+      if(screen.kind==='meters' && r.value.includes('|')){
+        value.style.cssText='display:grid;grid-template-columns:1fr 1fr;gap:10px';
+        r.value.split('|').forEach((v,j)=>put(value,'b',v.trim(),'font-size:20px;border-left:4px solid '+(j?ref:mix)+';padding-left:10px'));
+      } else if(screen.kind==='controls'){
+        r.value.split('|').forEach(v=>put(value,'span',v.trim(),pill));
+      } else if(screen.kind==='bands' && Number.isFinite(parseFloat(r.value))){
+        const n=parseFloat(r.value),w=48*Math.abs(n)/extent;
+        const bar=put(value,'div','','position:relative;height:12px;background:#131820;margin-bottom:6px');
+        put(bar,'span','','position:absolute;height:100%;left:'+(n<0?50-w:50)+'%;width:'+w+'%;background:'+(n<0?ref:mix));
+        put(bar,'span','','position:absolute;height:100%;left:50%;width:1px;background:white');
+        put(value,'b',r.value,'display:block;text-align:center');
+      } else if(screen.kind==='timeline'){
+        const plot=svgElement('svg',{viewBox:'0 0 600 94',width:'100%',role:'img','aria-label':'Illustrative timeline · '+r.label});
+        for(let x=0;x<=600;x+=100)plot.append(svgElement('path',{d:'M'+x+' 0v94',stroke:'#495466'}));
+        [mix,ref].forEach((c,j)=>{
+          const points=Array.from({length:201},(_,k)=>[3*k,52+14*Math.sin(k/14+index)+9*Math.cos(k/5+j)+6*Math.sin(k*3.25+j)+8*j].join(','));
+          plot.append(svgElement('polyline',{points:points.join(' '),stroke:c,'stroke-width':2,fill:'none','stroke-dasharray':j?'6 3':'none'}));
+        });
+        value.append(plot);
+        put(value,'div','0:00  ·  1:00  ·  2:00  ·  3:00     /     '+r.value,'color:#dce5f1');
+      } else put(value,'span',r.value,'line-height:1.5');
+    });
+    if(screen.fieldLabel)put(panel,'div',screen.fieldLabel+'   ·   '+screen.fieldValue,pill);
+    if(screen.feedback)put(panel,'div',screen.feedback,'color:#dbe4ed;line-height:1.5');
+    if(action)put(panel,'strong',action,pill+';justify-self:start;background:#354353');
+    return panel;
+  }
+
   function mockupPreview(draft) {
     const section = element('section', '', 'mockup-preview');
     const title = element('h3', draft.title + ' · Draft');
@@ -2136,16 +2200,26 @@
     if(draft.spectrum) {
       section.style.maxWidth='1120px';
       section.append(title);
-      const screens=analyserStates(draft.states);
+      const modern=draft.states.every(s=>s.kind);
+      const screens=modern?draft.states:analyserStates(draft.states).map((s,i)=>({...s,kind:i?'spectrum':'setup'}));
+      if(draft.storyCount) section.append(element('p',(draft.storyCount-draft.missing.length)+' of '+draft.storyCount+' stories mapped · '+screens.length+' screens · Illustrative data'));
+      if(draft.missing?.length) section.append(element('strong','Unmapped stories: '+draft.missing.join(', ')));
+      const nav=element('div');
+      nav.style.cssText='display:flex;gap:6px;flex-wrap:wrap;position:static';
+      section.append(nav);
       screens.forEach((screen,i)=>{
-        section.append(element('h4',(i+1)+' · '+screen.title),spectrum(draft,i===0));
-        if(!i) return;
-        if(screen.feedback) section.append(element('p',screen.feedback));
-        const rows=[...screen.rows];
-        if(screen.fieldLabel) rows.push({label:screen.fieldLabel,value:screen.fieldValue});
-        if(i && screen.primaryAction) rows.push({label:screen.primaryAction,value:''});
-        for(const row of rows) section.append(element('div',[row.label,row.value].filter(Boolean).join(' · ')));
-        if(screen.scenarioIds?.length) section.append(element('small',screen.scenarioIds.join(' · ')));
+        const part=element('section');
+        part.id='analyser-screen-'+i;
+        const link=element('a',screen.title);
+        link.href='#'+part.id;
+        link.style.cssText='padding:6px 10px;border:1px solid #abb6c5;border-radius:6px;color:#432c88;background:white';
+        nav.append(link);
+        part.style.cssText='margin:24px 0;scroll-margin-top:120px';
+        const ids=[...(screen.storyIds||[]),...(screen.scenarioIds||[])];
+        part.append(element('h4',(i+1)+' · '+screen.title+(ids.length?'   ·   '+ids.join(', '):'')));
+        if(screen.kind==='spectrum'||screen.kind==='setup') part.append(spectrum(draft,screen.kind==='setup'?screen:false));
+        part.append(analyserPanel(screen,draft.spectrum));
+        section.append(part);
       });
       if(draft.style?.cues?.length) section.append(element('p',draft.style.cues.join(' ')));
       if(draft.openQuestion) section.append(element('p',draft.openQuestion));
