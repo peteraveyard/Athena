@@ -87,6 +87,12 @@
       responses.set(key,text);
       if (promptView?.key===key) byId('view-answer').textContent=text;
     };
+    if(screen==='mockup' && /^(?:please\s+)?(?:rebuild|regenerate|redraw|recreate|refresh|build)\b/i.test(message)){
+      responses.delete(key);
+      promptField.value='';
+      if(!await buildMockup(problemState(),message)) promptField.value=message;
+      return;
+    }
     if (screen==='report:mockup' && window.reportModels.command?.(message)) {
       responses.delete(key);
       return;
@@ -1898,6 +1904,24 @@
     const message = element('p', styleReferenceMessage, 'mockup-upload-status');
     message.setAttribute('role', 'status');
     pendingArea.append(message);
+    if(needsSpectrum(state) && storiesOf(state).length){
+      const local=element('details');
+      local.append(element('summary','Check current requirements · '+storiesOf(state).length+' stories'));
+      local.ontoggle=()=>{
+        if(!local.open || local.children.length>1)return;
+        local.append(element('p','Local review of saved requirements. This does not change your mockup.'));
+        for(const story of storiesOf(state)){
+          const card=element('article','','tile');
+          card.append(element('strong',story.id),element('p',storyText(story)));
+          for(const q of decisions(state).filter(q=>q.storyId===story.id && q.answer))
+            card.append(element('p',q.answer));
+          for(const c of liveCriteria(state)?.items || []) if(c.storyIds.includes(story.id))
+            card.append(element('p',c.id+' · '+c.then));
+          local.append(card);
+        }
+      };
+      pendingArea.append(local);
+    }
     if(state.mockupDraft?.spectrum && state.mockupDraft.sourceKey!==mockupKey(state,currentExpansion(state)))
       pendingArea.append(element('p','This preview predates the current requirements or has no coverage record. Select Rebuild mockup to refresh it.'));
     if (state.mockupDraft) pendingArea.append(mockupPreview(state.mockupDraft));
@@ -1997,7 +2021,7 @@
     return mockupDraft;
   }
 
-  async function buildMockup(state) {
+  async function buildMockup(state,instruction='Build a draft mockup with selectable screen states.') {
     if (requesting || problemState() !== state) return;
     if(!enabled(state,'workflow') && !storiesOf(state).length) {
       styleReferenceMessage='Add a User Story before building a mockup.';
@@ -2013,17 +2037,20 @@
     styleReferenceMessage = 'Athena is building the mockup…';
     render();
     byId('mockups-title').scrollIntoView({ block: 'start' });
+    let saved=false;
     try {
-      const mockupDraft = await requestMockup(state, expansion, 'Build a draft mockup with selectable screen states.');
+      const mockupDraft = await requestMockup(state, expansion, instruction);
       if (problemState() !== state || !saveProblem({ ...state, mockupDraft, impactAssessment:{items:{},...state.impactAssessment,approved:false} })) throw new Error('Athena could not save the draft mockup.');
+      saved=true;
       styleReferenceMessage = mockupDraft.missing?.length ? 'Partial draft saved. Review the unmapped User Stories below.' : 'Draft mockup saved with this use case.';
     } catch (error) {
-      styleReferenceMessage = error.message;
+      styleReferenceMessage = 'Rebuild failed. '+error.message+(state.mockupDraft?' The previous draft is unchanged.':'');
     } finally {
       requesting = false;
       render();
-      byId('mockup-preview-title')?.focus();
+      byId('mockups-title')?.scrollIntoView({block:'start'});
     }
+    return saved;
   }
 
   function analyserStates(states, automaticMix=false) {
@@ -2049,6 +2076,25 @@
   }
 
   // Illustrative spectrum only. Crest factor is a broadband, time-domain value.
+  function readingPair(value){
+    const parts=value.split(/\s*(?:\||\bvs\.?\s+|[,;]\s*(?=ref))\s*/i);
+    if(parts.length!==2)return null;
+    const clean=parts.map(v=>v.replace(/^(?:main mix(?: bus)?|my mix|mix|reference(?: track)?|ref)\s*[:=]\s*/i,'').trim());
+    if(!clean.every(v=>/^[+−-]?\d/.test(v)))return null;
+    return /^ref/i.test(parts[0])?clean.reverse():clean;
+  }
+
+  function crestReadings(draft){
+    for(const screen of draft.states){
+      for(const row of screen.rows || []){
+        if(!/crest/i.test(row.label)||/threshold|short.term|range/i.test(row.label)) continue;
+        const pair=readingPair(row.value);
+        if(pair)return pair.map(v=>parseFloat(v.replace('−','-')).toFixed(1));
+      }
+    }
+    return draft.states.some(s=>s.kind)?['—','—']:['10.2','12.6'];
+  }
+
   function spectrum(draft, setup=false) {
     const theme=draft.spectrum || {};
     const hex=(value,fallback)=>/^#[a-f\d]{6}$/i.test(value)?value:fallback;
@@ -2069,7 +2115,8 @@
     const ref=readable(theme.reference,dark?'#ffb66d':'#a33b11');
     const distance=(a,b)=>Math.hypot(...[1,3,5].map(i=>parseInt(a.slice(i,i+2),16)-parseInt(b.slice(i,i+2),16)));
     const reference=distance(mix,ref)>95?ref:(dark?['#ffb66d','#52e5d7']:['#a33b11','#006282']).sort((a,b)=>distance(mix,b)-distance(mix,a))[0];
-    const svg=svgElement('svg',{viewBox:'0 0 1000 540',width:'100%',role:'img','aria-label':'Illustrative spectrum. Main mix bus crest factor 10.2 dB. Reference crest factor 12.6 dB.',
+    const [mixCrest,refCrest]=crestReadings(draft);
+    const svg=svgElement('svg',{viewBox:'0 0 1000 540',width:'100%',role:'img','aria-label':'Illustrative spectrum. Main mix bus crest factor '+mixCrest+' dB. Reference crest factor '+refCrest+' dB.',
       'font-family':draft.style?.font==='mono'?'monospace':'system-ui,sans-serif'});
     svg.style.display='block';
     const add=(tag,attrs)=>{const n=svgElement(tag,attrs);svg.append(n);return n;};
@@ -2100,7 +2147,7 @@
     line(30,56,970,56,.2);
     text(32,85,'CREST FACTOR',13,ink,'start',700);
     text(32,107,'Whole track · Peak / RMS',14,ink,'start',450,.75);
-    for(const [left,name,value,color,dash] of [[296,'Main mix bus','10.2',mix,'none'],[636,'Reference','12.6',reference,'9 5']]) {
+    for(const [left,name,value,color,dash] of [[296,'Main mix bus',mixCrest,mix,'none'],[636,'Reference',refCrest,reference,'9 5']]) {
       line(left,91,left+42,91,1,color,{'stroke-width':3,'stroke-dasharray':dash});
       text(left+55,97,name,17,color,'start',650);
       text(left+248,101,value,32,color,'end',650);
@@ -2158,15 +2205,20 @@
     panel.style.cssText='background:#191d24;color:#eff4fa;padding:18px;border-radius:12px;display:grid;gap:12px;font:15px system-ui;overflow-wrap:anywhere';
     const line='display:grid;grid-template-columns:minmax(100px,1fr) minmax(0,2fr);align-items:center;gap:14px;background:#252c36;padding:14px;border-radius:8px';
     const pill='display:inline-block;border:1px solid #738299;border-radius:6px;padding:7px 12px;margin:3px;color:#fff';
-    if(screen.kind==='meters') put(panel,'strong','MAIN MIX     /     REFERENCE','white-space:pre;font-size:12px;letter-spacing:1px');
+
     const extent=Math.max(3,...rows.map(r=>Math.abs(parseFloat(r.value))||0));
     rows.forEach((r,index)=>{
       const row=put(panel,'div','',line);
       put(row,'strong',r.label,'font-size:15px');
       const value=put(row,'div','','min-width:0');
-      if(screen.kind==='meters' && r.value.includes('|')){
+      const readings=readingPair(r.value);
+      if(readings && ['meters','spectrum'].includes(screen.kind)){
         value.style.cssText='display:grid;grid-template-columns:1fr 1fr;gap:10px';
-        r.value.split('|').forEach((v,j)=>put(value,'b',v.trim(),'font-size:20px;border-left:4px solid '+(j?ref:mix)+';padding-left:10px'));
+        readings.forEach((v,j)=>{
+          const cell=put(value,'div','','border-left:4px solid '+(j?ref:mix)+';padding-left:10px');
+          put(cell,'small',j?'REFERENCE':'MAIN MIX','display:block;font-size:11px;color:#c4cad2');
+          put(cell,'b',v,'font-size:19px');
+        });
       } else if(screen.kind==='controls'){
         r.value.split('|').forEach(v=>put(value,'span',v.trim(),pill));
       } else if(screen.kind==='bands' && Number.isFinite(parseFloat(r.value))){
