@@ -1919,7 +1919,7 @@
           workflowCriteria:enabled(state,'workflow')?expansion?.criteria:undefined,
           diagram: enabled(state,'workflow')?expansion?.workflow ?? state.diagram:null,
           scenarios: enabled(state,'workflow')?state.triage?.scenarios.filter(item => item.disposition === 'retained') ?? []:[],
-          rules: enabled(state,'workflow') && enabled(state,'rules')?expansion?.rules ?? []:[], currentMockup: state.mockupDraft, styleReference: state.mockupStyleReference?.dataUrl } })
+          rules: enabled(state,'workflow') && enabled(state,'rules')?expansion?.rules ?? []:[], currentMockup: (needsSpectrum(state) || state.mockupDraft?.spectrum) ? undefined : state.mockupDraft, styleReference: state.mockupStyleReference?.dataUrl } })
     });
     const mockupDraft = await response.json().catch(() => null);
     if (!response.ok || !mockupDraft?.states?.length) {
@@ -1927,7 +1927,9 @@
     }
     if(needsSpectrum(state) || state.mockupDraft?.spectrum) {
       mockupDraft.spectrum=state.mockupStyleReference ? (mockupDraft.spectrum || {plot:mockupDraft.style?.panel,mix:mockupDraft.accent}) : {};
-      mockupDraft.states=analyserStates(mockupDraft.states);
+      const requirements = JSON.stringify([storyContext(state),liveCriteria(state)?.items,
+        enabled(state,'workflow') && [state.brief,expansion?.workflow ?? state.diagram,expansion?.criteria]]);
+      mockupDraft.states=analyserStates(mockupDraft.states,/main[ -]mix[ -]bus|master[ -]bus/i.test(requirements));
     }
     return mockupDraft;
   }
@@ -1961,12 +1963,17 @@
     }
   }
 
-  function analyserStates(states) {
+  function analyserStates(states, automaticMix=false) {
     const empty = {rows:[],scenarioIds:[]};
     const setup = states.length > 1 ? states[0] : empty;
+    const selectors = setup.rows.filter(row => /^(select|choose|pick|browse|load) /i.test(row.label) &&
+      (!automaticMix || /reference/i.test(row.label)));
+    if(automaticMix) selectors.splice(1);
+    const rows = selectors.length && !/^load tracks$/i.test(setup.primaryAction)
+      ? selectors : [{label:'Select reference track',value:'No reference track selected'}];
     const result = states.length > 1 ? states[1] : states[0] ?? empty;
     return [
-      {...setup,title:'Load tracks',primaryAction:'Load tracks'},
+      {title:'Reference track',rows,scenarioIds:setup.scenarioIds,primaryAction:rows[0].label,feedback:'',fieldLabel:'',fieldValue:''},
       {...result,title:'Analysed comparison'}
     ];
   }
@@ -1999,7 +2006,7 @@
     const ref=readable(theme.reference,dark?'#ffb66d':'#a33b11');
     const distance=(a,b)=>Math.hypot(...[1,3,5].map(i=>parseInt(a.slice(i,i+2),16)-parseInt(b.slice(i,i+2),16)));
     const reference=distance(mix,ref)>95?ref:(dark?['#ffb66d','#52e5d7']:['#a33b11','#006282']).sort((a,b)=>distance(mix,b)-distance(mix,a))[0];
-    const svg=svgElement('svg',{viewBox:'0 0 1000 540',width:'100%',role:'img','aria-label':'Illustrative spectrum. Mix crest factor 10.2 dB. Reference crest factor 12.6 dB.',
+    const svg=svgElement('svg',{viewBox:'0 0 1000 540',width:'100%',role:'img','aria-label':'Illustrative spectrum. Main mix bus crest factor 10.2 dB. Reference crest factor 12.6 dB.',
       'font-family':draft.style?.font==='mono'?'monospace':'system-ui,sans-serif'});
     svg.style.display='block';
     const add=(tag,attrs)=>{const n=svgElement(tag,attrs);svg.append(n);return n;};
@@ -2009,32 +2016,28 @@
     const line=(x1,y1,x2,y2,opacity,stroke=ink,extra={})=>add('line',{x1,y1,x2,y2,stroke,opacity,...extra});
     const x=f=>68+900*Math.log10(f/20)/3;
     const y=db=>154-db*5;
-    add('rect',{width:1000,height:540,fill:bg,rx:draft.style?.corners==='square'?0:14});
-    text(30,39,'Spectrum analyser',24,ink,'start',700);
+    const lanes=setup ? analyserStates(draft.states)[0].rows : [];
+    const height=setup ? 44+lanes.length*100 : 540;
+    svg.setAttribute('viewBox','0 0 1000 '+height);
+    add('rect',{width:1000,height,fill:bg,rx:draft.style?.corners==='square'?0:14});
     if(setup) {
-      svg.setAttribute('aria-label','Empty DAW track lanes for reference and mix. Load tracks.');
-      text(968,37,'AWAITING TRACKS',13,ink,'end',650,.8);
-      line(30,56,970,56,.2);
-      text(32,98,'DAW TRACKS',14,ink,'start',700);
-      ['Reference','Mix'].forEach((name,i)=>{
-        const top=122+i*142, colour=i?mix:reference;
-        add('rect',{x:32,y:top,width:936,height:124,rx:8,fill:colour,'fill-opacity':.055,stroke:colour,'stroke-opacity':.45});
-        add('rect',{x:32,y:top,width:5,height:124,rx:2,fill:colour});
-        text(56,top+59,name,21,colour,'start',700);
-        text(56,top+83,'No track loaded',14,ink,'start',500,.8);
-        line(247,top,247,top+124,.25);
-        for(let j=1;j<12;j++) line(247+j*60,top,247+j*60,top+124,.07);
-        line(248,top+62,966,top+62,.28,colour,{'stroke-dasharray':'6 6'});
+      svg.setAttribute('aria-label',lanes.map(row=>row.label+' · '+row.value).join(', '));
+      lanes.forEach((row,i)=>{
+        const top=30+i*100;
+        add('rect',{x:28,y:top,width:272,height:84,rx:8,fill:reference});
+        text(164,top+49,row.label,Math.min(20,375/row.label.length),bg,'middle',700);
+        add('rect',{x:318,y:top,width:654,height:84,rx:8,fill:reference,'fill-opacity':.055,stroke:reference,'stroke-opacity':.55});
+        for(let j=1;j<12;j++) line(318+j*54,top,318+j*54,top+84,.06);
+        text(343,top+49,row.value,Math.min(19,975/(row.value.length||1)),ink,'start',500,.8);
       });
-      add('rect',{x:393,y:434,width:214,height:58,rx:8,fill:mix});
-      text(500,470,'Load tracks',21,bg,'middle',750);
       return svg;
     }
+    text(30,39,'Spectrum analyser',24,ink,'start',700);
     text(967,37,'ILLUSTRATIVE DATA',12,ink,'end',650,.75);
     line(30,56,970,56,.2);
     text(32,85,'CREST FACTOR',13,ink,'start',700);
     text(32,107,'Whole track · Peak / RMS',14,ink,'start',450,.75);
-    for(const [left,name,value,color,dash] of [[296,'My mix','10.2',mix,'none'],[636,'Reference','12.6',reference,'9 5']]) {
+    for(const [left,name,value,color,dash] of [[296,'Main mix bus','10.2',mix,'none'],[636,'Reference','12.6',reference,'9 5']]) {
       line(left,91,left+42,91,1,color,{'stroke-width':3,'stroke-dasharray':dash});
       text(left+55,97,name,17,color,'start',650);
       text(left+248,101,value,32,color,'end',650);
@@ -2087,6 +2090,7 @@
       const screens=analyserStates(draft.states);
       screens.forEach((screen,i)=>{
         section.append(element('h4',(i+1)+' · '+screen.title),spectrum(draft,i===0));
+        if(!i) return;
         if(screen.feedback) section.append(element('p',screen.feedback));
         const rows=[...screen.rows];
         if(screen.fieldLabel) rows.push({label:screen.fieldLabel,value:screen.fieldValue});
