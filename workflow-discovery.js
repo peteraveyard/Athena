@@ -1453,6 +1453,7 @@
       label.textContent = String(value).length > length ? String(value).slice(0, length - 1) + '…' : value;
       svg.append(label);
     }
+    if(item.key==='mockup' && model.spectrum) return spectrum(model);
     if (item.key === 'mockup') {
       const state = model.states[0];
       rect(22, 8, 196, 112, '#ffffff');
@@ -1849,6 +1850,16 @@
     message.setAttribute('role', 'status');
     pendingArea.append(message);
     if (state.mockupDraft) pendingArea.append(mockupPreview(state.mockupDraft));
+    if(needsSpectrum(state) && !state.mockupDraft?.spectrum) {
+      const preview=element('button',reference?'Build spectrum from style guide':'Use spectrum analyser layout','primary');
+      preview.disabled=requesting;
+      preview.onclick=()=>{
+        if(reference) return buildMockup(state);
+        const mockupDraft={title:'Spectrum analyser',spectrum:{},states:[{title:'Mix and reference',rows:[],scenarioIds:[]}]};
+        if(saveProblem({...state,mockupDraft,impactAssessment:{items:{},...state.impactAssessment,approved:false}})) render();
+      };
+      pendingArea.append(preview,element('p',reference?'Use your guide for the plot and trace colours. Values are illustrative.':'Preview sample curves or upload a style guide first.'));
+    }
     if (reference) {
       const figure = element('figure', '', 'mockup-reference');
       const image = element('img');
@@ -1903,7 +1914,7 @@
       signal: AbortSignal.timeout(55000),
       headers: { 'Content-Type': 'application/json', 'X-Athena-Access-Code': accessField.value },
       body: JSON.stringify({ phase: 'mockup', message,
-        context: { useCase: useCaseName(selectedProblem()), brief: enabled(state,'workflow')?state.brief:'',
+        context: { spectrumLayout:needsSpectrum(state) || !!state.mockupDraft?.spectrum, useCase: useCaseName(selectedProblem()), brief: enabled(state,'workflow')?state.brief:'',
           ...storyContext(state),criteria:liveCriteria(state)?.items,
           diagram: enabled(state,'workflow')?expansion?.workflow ?? state.diagram:null,
           scenarios: enabled(state,'workflow')?state.triage?.scenarios.filter(item => item.disposition === 'retained') ?? []:[],
@@ -1912,6 +1923,10 @@
     const mockupDraft = await response.json().catch(() => null);
     if (!response.ok || !mockupDraft?.states?.length) {
       throw new Error(mockupDraft?.error || 'Athena could not build the mockup. Try again.');
+    }
+    if(needsSpectrum(state) || state.mockupDraft?.spectrum) {
+      mockupDraft.spectrum=state.mockupStyleReference ? (mockupDraft.spectrum || {plot:mockupDraft.style?.panel,mix:mockupDraft.accent}) : {};
+      mockupDraft.states=mockupDraft.states.slice(0,1);
     }
     return mockupDraft;
   }
@@ -1945,11 +1960,104 @@
     }
   }
 
+  function needsSpectrum(state) {
+    const text=[useCaseName(selectedProblem()),...storiesOf(state).map(storyText),
+      ...decisions(state).map(q=>q.answer)].join(' ');
+    return /crest factor|spectrum analys[ez]r|spectrograph/i.test(text) &&
+      /\b(mix|audio|song|tracks?|eq|frequency|audio plugin)\b/i.test(text);
+  }
+
+  // Illustrative spectrum only. Crest factor is a broadband, time-domain value.
+  function spectrum(draft) {
+    const theme=draft.spectrum || {};
+    const hex=(value,fallback)=>/^#[a-f\d]{6}$/i.test(value)?value:fallback;
+    const bg=hex(theme.plot,'#0b131e');
+    function luminance(c) {
+      return c.slice(1).match(/../g).reduce((n,p,i)=>{
+        const v=parseInt(p,16)/255;
+        return n+[.2126,.7152,.0722][i]*(v<=.04045?v/12.92:((v+.055)/1.055)**2.4);
+      },0);
+    }
+    const dark=luminance(bg)<.18;
+    const ink=dark?'#f1f6ff':'#111927';
+    const readable=(c,d)=>{
+      const a=luminance(bg)+.05,b=luminance(hex(c,d))+.05;
+      return Math.max(a,b)/Math.min(a,b)>3?hex(c,d):d;
+    };
+    const mix=readable(theme.mix,dark?'#52e5d7':'#006282');
+    const ref=readable(theme.reference,dark?'#ffb66d':'#a33b11');
+    const distance=(a,b)=>Math.hypot(...[1,3,5].map(i=>parseInt(a.slice(i,i+2),16)-parseInt(b.slice(i,i+2),16)));
+    const reference=distance(mix,ref)>95?ref:(dark?['#ffb66d','#52e5d7']:['#a33b11','#006282']).sort((a,b)=>distance(mix,b)-distance(mix,a))[0];
+    const svg=svgElement('svg',{viewBox:'0 0 1000 540',width:'100%',role:'img','aria-label':'Illustrative spectrum. Mix crest factor 10.2 dB. Reference crest factor 12.6 dB.',
+      'font-family':draft.style?.font==='mono'?'monospace':'system-ui,sans-serif'});
+    svg.style.display='block';
+    const add=(tag,attrs)=>{const n=svgElement(tag,attrs);svg.append(n);return n;};
+    const text=(x,y,value,size=14,fill=ink,anchor='start',weight=500,opacity=1)=>{
+      add('text',{x,y,fill,'text-anchor':anchor,'font-size':size,'font-weight':weight,opacity}).textContent=value;
+    };
+    const line=(x1,y1,x2,y2,opacity,stroke=ink,extra={})=>add('line',{x1,y1,x2,y2,stroke,opacity,...extra});
+    const x=f=>68+900*Math.log10(f/20)/3;
+    const y=db=>154-db*5;
+    add('rect',{width:1000,height:540,fill:bg,rx:draft.style?.corners==='square'?0:14});
+    text(30,39,'Spectrum analyser',24,ink,'start',700);
+    text(967,37,'ILLUSTRATIVE DATA',12,ink,'end',650,.75);
+    line(30,56,970,56,.2);
+    text(32,85,'CREST FACTOR',13,ink,'start',700);
+    text(32,107,'Whole track · Peak / RMS',14,ink,'start',450,.75);
+    for(const [left,name,value,color,dash] of [[296,'My mix','10.2',mix,'none'],[636,'Reference','12.6',reference,'9 5']]) {
+      line(left,91,left+42,91,1,color,{'stroke-width':3,'stroke-dasharray':dash});
+      text(left+55,97,name,17,color,'start',650);
+      text(left+248,101,value,32,color,'end',650);
+      text(left+256,100,'dB',15,color);
+    }
+    const bands=[20,250,2000,6000,20000];
+    for(const [i,name] of ['LOW','LOW MID','HIGH MID','HIGH'].entries()) {
+      const a=x(bands[i]),b=x(bands[i+1]);
+      add('rect',{x:a,y:124,width:b-a,height:390,fill:ink,opacity:i%2?.045:.015});
+      text((a+b)/2,144,name,12,ink,'middle',650,.8);
+      if(i) line(a,154,a,514,.42,ink,{'stroke-dasharray':'4 4'});
+    }
+    text(14,144,'dBFS',13,ink,'start',600,.8);
+    for(let db=0;db>=-72;db-=6) {
+      line(68,y(db),968,y(db),db%12?.08:.2);
+      if(!(db%12)) text(54,y(db)+4,String(db),13,ink,'end',500,.78);
+    }
+    for(const f of [20,30,40,50,60,70,80,90,100,150,200,250,300,400,500,600,700,800,900,1000,1500,2000,3000,4000,5000,6000,7000,8000,9000,10000,15000,20000]){
+      const major=[20,50,100,250,500,1000,2000,4000,6000,10000,20000].includes(f);
+      line(x(f),154,x(f),514,major?.17:.055);
+      if(major) text(x(f),533,f>=1000?f/1000+'k':String(f),13,ink,'middle',500,.85);
+    }
+    text(18,533,'Hz',13,ink);
+    const levels=[-51,-41,-32,-25,-19,-22,-25,-23,-27,-28,-29,-26,-30,-32,-30,-34,-36,-34,-35,-32,-36,-37,-36,-39,-40,-38,-42,-44,-48,-56,-70];
+    for(const [own,color] of [[true,mix],[false,reference]]) {
+      const points=[];
+      for(let i=0;i<=900;i++){
+        const t=i/30,j=Math.min(29,Math.floor(t)),k=t-j;
+        const base=levels[j]*(1-k)+levels[j+1]*k;
+        const diff=4*Math.exp(-((t-4)**2)/10)-4*Math.exp(-((t-24)**2)/18)+2*Math.sin(t*1.3);
+        const u=i+(own?0:87);
+        const ripple=1.6*Math.sin(u*.15)+.84*Math.cos(u*.49)+.7*Math.sin(u*.82)+.45*Math.sin(u*2.1);
+        points.push((68+i)+','+Math.min(513,y(base+(own?diff:0)+ripple)).toFixed(1));
+      }
+      const d='M'+points.join(' L');
+      add('path',{d:d+' L968 514 H68 Z',fill:color,opacity:.085});
+      add('path',{d,fill:'none',stroke:color,'stroke-width':2.2,'stroke-linejoin':'round','stroke-dasharray':own?'none':'9 4'});
+    }
+    return svg;
+  }
+
   function mockupPreview(draft) {
     const section = element('section', '', 'mockup-preview');
     const title = element('h3', draft.title + ' · Draft');
     title.id = 'mockup-preview-title';
     title.tabIndex = -1;
+    if(draft.spectrum) {
+      section.style.maxWidth='1120px';
+      section.append(title,spectrum(draft));
+      if(draft.style?.cues?.length) section.append(element('p',draft.style.cues.join(' ')));
+      if(draft.openQuestion) section.append(element('p',draft.openQuestion));
+      return section;
+    }
     const chooser = element('select');
     const label = element('label', 'Screen state');
     label.append(chooser);
