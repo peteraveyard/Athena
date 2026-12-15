@@ -661,6 +661,13 @@
         if (!ready) node(panel,'p','Approve each required model or mark it Not applicable.');
         action(panel,'Approve impact assessment',()=>commit({approved:new Date().toISOString()}),true).disabled=!ready || !m.criteria?.approved;
       }
+      action(panel,'Export work tickets',()=>window.workTickets({
+        id:context.id,name:context.name,capability:context.capability,
+        approved:!!(ready && m.approved && m.criteria?.approved),
+        revision:draft.approval?.revision, presentation, questions:draft.input.questions,
+        stories:stories.map(s=>({...s,line:storyLine(s)})),
+        criteria:m.criteria?.items, fields:m.review.info==='Approved' ? m.info?.fields : []
+      }));
     }
     return true;
   }

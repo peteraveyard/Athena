@@ -701,7 +701,21 @@
     });
     const exportButton = taskAction('Export impact assessment', () => openHandoverDialog(problemState()));
     exportButton.className = 'handover-export-button';
-    pendingArea.append(message, approve, exportButton);
+    const tickets = taskAction('Export work tickets', () => {
+      const current = problemState();
+      const item = selectedProblem();
+      const expansion = currentExpansion(current);
+      const reviews = expansion && current.acceptanceReview?.source === acceptanceReviewSource(expansion)
+        ? current.acceptanceReview.decisions : [];
+      window.workTickets({
+        id:item.id, name:useCaseName(item), capability:assignedCapability(current)?.name,
+        approved:impactAssessmentApproved(current) && acceptanceCriteriaApproved(current,expansion),
+        stories:current.manualStories || [], brief:current.brief,
+        criteria:expansion?.criteria.filter(c=>!reviews.some(r=>r.scenarioId===c.scenarioId && r.status==='rejected')),
+        rules:expansion?.rules
+      });
+    });
+    pendingArea.append(message, approve, exportButton, tickets);
     updateStatus();
   }
 
