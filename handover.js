@@ -96,6 +96,8 @@ section{margin:16px 0}h2,h3,h4,p{margin:0 0 10px}button,input{font:inherit}
     const section = (title, rows) => { if (rows.length) output.push('', '## ' + title, '', ...rows); };
     const bullets = values => values.map(value => '- ' + value);
     output.push('', 'Exported ' + data.exportedAt);
+    if(data.versionInfo) output.push('', 'Requirements v'+data.versionInfo.number+' · '+data.versionInfo.at+' · '+data.versionInfo.note);
+    section('Review questions and decisions',bullets((state.storyQuestions || []).map(q=>q.storyId+' · '+q.question+' — '+(q.answer || (q.deferred?'Deferred':'Open')))));
     if (useCase.subtitle && useCase.subtitle !== useCase.name) output.push('', useCase.subtitle);
     if (capability) output.push('', 'Capability: ' + capability.name);
     section('Problem and value', [
@@ -187,7 +189,7 @@ section{margin:16px 0}h2,h3,h4,p{margin:0 0 10px}button,input{font:inherit}
   }
 
   function download(data, diagrams) {
-    downloadFiles(data.useCase.name, packageUseCase(data, diagrams));
+    downloadFiles(data.useCase.name+(data.versionInfo?'-v'+data.versionInfo.number:''), packageUseCase(data, diagrams));
   }
 
   function downloadFiles(name, files) {

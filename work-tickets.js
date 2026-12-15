@@ -16,6 +16,7 @@
       .map(q=>q.id+' · '+q.question+'\n'+q.data+' · '+q.availability);
     const p = data.presentation;
     return [s.line || ('As the '+s.actor+', I want '+s.need+', so that I '+s.benefit),
+      section('Review questions and decisions',(data.questionsForReview || []).filter(q=>q.storyId===s.id).map(q=>q.question+' — '+(q.answer || (q.deferred?'Deferred':'Open')))),
       section('Acceptance criteria'+shared,criteria),section('Business rules'+shared,rules),
       section('Deferred questions',(s.rules || []).filter(r=>!r.answer?.trim()).map(r=>r.question)),
       section('Non-functional requirements',data.nfr?[data.nfr]:[]),section('Data fields',fields),section('Source questions',questions),
@@ -147,6 +148,11 @@
             record.sent=new Date().toISOString();
             record.baseline=r.baseline;
           }
+        }
+        if(exporting && data.saveVersion) {
+          csv(table);
+          const version=data.saveVersion();
+          for(const row of table.slice(1)) row[1]='Requirements v'+version+' · '+row[1];
         }
         const file=exporting && new Blob([csv(table)],{type:'text/csv;charset=utf-8'});
         if(!saveDiagnostic({...diagnosticState,jiraTickets:{...diagnosticState.jiraTickets,[slot]:records}}))

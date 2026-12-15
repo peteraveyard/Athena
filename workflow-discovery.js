@@ -237,8 +237,11 @@
     return item.state.reporting?.requirements?.stories ?? item.state.manualStories ?? [];
   }
 
-  function storyVersion(s) {
-    return JSON.stringify([s.actor,s.need,s.benefit,s.sources,s.rules?.map(r=>[r.question,r.answer])]);
+  function storyVersion(s,state) {
+    const fields=[s.actor,s.need,s.benefit,s.sources,s.rules?.map(r=>[r.question,r.answer])];
+    const review=decisions(state).filter(q=>q.storyId===s.id);
+    if(review.length) fields.push(review);
+    return JSON.stringify(fields);
   }
 
   // Store the version of each exported story, independently of approvals and Jira keys.
@@ -251,7 +254,7 @@
     const entries={...saved[slot],last:{at,format}};
     for(const s of allStories(item)) {
       if(s.include!==false && (!ids || ids.includes(s.id)))
-        entries['story-'+s.id]={at,format,version:storyVersion(s)};
+        entries['story-'+s.id]={at,format,version:storyVersion(s,item.state)};
     }
     if(!saveDiagnostic({...diagnosticState,handovers:{...saved,[slot]:entries}})) return false;
     renderItems(activeArea==='problem');
@@ -266,7 +269,7 @@
       const ticket=jira[s.id];
       const event=saved['story-'+s.id] || (ticket?.sent && {at:ticket.sent,format:'Jira CSV'});
       const status=s.include===false?'Excluded':!event?'In progress':
-        event.version && event.version!==storyVersion(s)?'Changed since handover':'Handed over';
+        event.version && event.version!==storyVersion(s,item.state)?'Changed since handover':'Handed over';
       return {s,status,event,key:ticket?.key};
     });
     const included=rows.filter(r=>r.status!=='Excluded');
@@ -907,8 +910,170 @@
   function storyText(s) {
     return 'As the '+s.actor.replace(/^the\s+/i,'')+', I want '+s.need.replace(/[.,]$/,'')+', so that I '+s.benefit.replace(/^(so that )?I\s+/i,'');
   }
+  function decisions(state) {
+    return (state.storyQuestions || []).filter(q=>q.answer || q.deferred);
+  }
+  function reviewKey(q) {
+    return q.storyId+'|'+q.question.trim().toLowerCase().replace(/[?.!]+$/,'');
+  }
+  function versionData(item,state) {
+    const scoped=exportScope(state);
+    const capability=assignedCapability(state);
+    return {useCase:{id:item.id,name:useCaseName(item),subtitle:item.name},
+      capability:capability?{id:capability.id,name:capability.name,description:capability.description}:null,
+      state:scoped,expansion:enabled(state,'workflow') && currentExpansion(state)?scoped.expansion:null,
+      assessment:impactItems(state).map(model=>({title:model.title,available:!!model.model,status:currentImpactDecision(state,model) ?? 'pending'})),
+      impactApproved:impactAssessmentApproved(state),acceptanceApproved:approvedCriteria(state)};
+  }
+  function versions(item) {return item.requirementVersions || [];}
+  function sameVersion(last,data) {
+    return last && JSON.stringify(last.data)===JSON.stringify(data);
+  }
+  function saveVersion(note) {
+    const item=selectedProblem();
+    const data=versionData(item,item.state);
+    const history=versions(item);
+    if(sameVersion(history.at(-1),data)) return history.at(-1);
+    const entry={number:history.length+1,at:new Date().toISOString(),note,data:structuredClone(data)};
+    if(!saveItems(problemItems().map(i=>i.id===item.id?{...i,requirementVersions:[...history,entry]}:i),item.id))
+      throw Error('Could not save this version. Check project storage before exporting.');
+    return entry;
+  }
+  function downloadVersion(entry) {
+    const {data,...version}=entry;
+    window.athenaHandover.download({...data,versionInfo:version},{
+      workflow:(diagram,type)=>handoverWorkflowSvg(diagram,data.state.workflowLayouts?.[type]),
+      information:model=>informationClassDiagram(model,'information'),
+      component:model=>informationClassDiagram(model,'component'),
+      messaging:model=>messagingSequenceDiagram(model),
+      mockup:model=>mockupPreview(model)
+    });
+  }
+  function versionHistory() {
+    const item=selectedProblem();
+    const current=versionData(item,item.state);
+    const history=versions(item);
+    const dialog=element('dialog','','uc-editor version-log');
+    dialog.setAttribute('aria-label','Requirements history');
+    dialog.onclose=()=>dialog.remove();
+    document.body.append(dialog);
+    const close=element('button','Close');
+    close.onclick=()=>dialog.close();
+    const title=element('h2','Requirements history · '+useCaseName(item));
+    const note=element('input');
+    note.placeholder='Build or change note (optional)';
+    note.setAttribute('aria-label',note.placeholder);
+    note.maxLength=300;
+    const save=element('button','Save version','primary');
+    const message=element('p','Saved versions are read-only. Continue editing the current draft to prepare the next build.');
+    save.disabled=!!sameVersion(history.at(-1),current);
+    if(save.disabled) message.textContent='The current requirements match v'+history.length+'. Edit the use case to start a new draft.';
+    save.onclick=()=>{
+      try {saveVersion(note.value.trim());dialog.close();render();versionHistory();}
+      catch(e){message.textContent=e.message;}
+    };
+    dialog.append(title,message,note,save,close);
+    for(const entry of [...history].reverse()) {
+      const d=element('details');
+      const state=entry.data.state;
+      d.append(element('summary','v'+entry.number+' · '+new Date(entry.at).toLocaleString('en-GB')+' · '+(entry.note || 'Saved requirements')));
+      const before=storiesOf(state),now=storiesOf(item.state);
+      for(const s of before) {
+        const next=now.find(a=>a.id===s.id);
+        d.append(element('strong',s.id),element('p',storyText(s)));
+        if(!next || storyText(next)!==storyText(s)) d.append(element('p',next?'Current draft · '+storyText(next):'Removed from current draft','delta'));
+      }
+      for(const s of now.filter(a=>!before.some(b=>a.id===b.id))) d.append(element('p','Added since v'+entry.number+' · '+s.id+' · '+storyText(s),'delta'));
+      for(const q of state.storyQuestions || []) d.append(element('p',q.storyId+' · '+q.question+' — '+(q.answer || (q.deferred?'Deferred':'Open'))));
+      for(const c of state.storyCriteria?.items || []) d.append(element('p',c.id+' · Given '+c.given+' · When '+c.when+' · Then '+c.then));
+      for(const [key,label] of [['rulesText','Rules'],['nfrText','Non-functional requirements']]) if(state[key]) d.append(element('p',label+' · '+state[key]));
+      const zip=element('button','Download v'+entry.number+' ZIP');
+      zip.onclick=()=>{try{downloadVersion(entry);}catch(e){message.textContent=e.message;}};
+      d.append(zip);
+      dialog.append(d);
+    }
+    dialog.showModal();
+  }
+
+  function reviewStories(panel,state) {
+    const item=selectedProblem();
+    const history=versions(item);
+    const latest=history.at(-1);
+    const label=!latest?'Draft · No saved version':sameVersion(latest,versionData(item,state))?'v'+latest.number:'Draft after v'+latest.number;
+    const bar=element('div','','actionrow');
+    const review=element('button','Ask Athena to review','primary');
+    const log=element('button','Save version / history');
+    log.onclick=versionHistory;
+    bar.append(review,log,element('small',label));
+    const feedback=element('p');
+    feedback.setAttribute('role','status');
+    panel.append(bar,feedback);
+    const questions=state.storyQuestions || [];
+    review.disabled=!storiesOf(state).length;
+    review.onclick=async()=>{
+      if(!accessField.value){feedback.textContent='Enter your AI access code in Project settings.';return;}
+      review.disabled=true;
+      feedback.textContent='Checking for missing decisions, ambiguities and conflicting requirements…';
+      try {
+        const res=await fetch('/api/diagnostic',{method:'POST',signal:AbortSignal.timeout(55000),
+          headers:{'Content-Type':'application/json','X-Athena-Access-Code':accessField.value},
+          body:JSON.stringify({phase:'story-review',message:'Review the current functional requirements.',
+            context:{useCase:useCaseName(item),...storyContext(state),questions,criteria:liveCriteria(state)?.items,
+              selectedModels:state.enabledModels ?? defaults,previousStories:latest?.data.state.manualStories}})});
+        const result=await res.json();
+        if(!panel.isConnected || state!==problemState() || log.disabled) return;
+        if(!res.ok || !Array.isArray(result.questions)) throw Error(result.error || 'Review failed. Please try again.');
+        const keys=new Set(questions.map(reviewKey));
+        const added=[];
+        for(const q of result.questions.slice(0,6)) {
+          if(!storiesOf(state).some(s=>s.id===q.storyId) || typeof q.question!=='string' || !q.question.trim() || keys.has(reviewKey(q))) continue;
+          keys.add(reviewKey(q));
+          added.push({storyId:q.storyId,question:q.question.trim(),answer:'',deferred:false});
+        }
+        if(!added.length){feedback.textContent='Athena found no new questions.';return;}
+        if(!saveProblem({...state,storyQuestions:[...questions,...added]})) throw Error('Could not save review questions.');
+        render();
+      } catch(e) {feedback.textContent=e.message;}
+      finally {review.disabled=log.disabled;}
+    };
+    if(!questions.length) return;
+    const open=questions.filter(q=>!q.answer && !q.deferred).length;
+    const group=element('details','','review-questions');
+    group.open=!!open;
+    group.append(element('summary','Review questions · '+open+' open · '+questions.filter(q=>q.deferred).length+' deferred'));
+    const fields=questions.map(q=>{
+      const card=element('div','','tile');
+      const story=storiesOf(state).find(s=>s.id===q.storyId);
+      if(story) card.append(element('small',q.storyId+' · '+story.need));
+      const label=element('label',q.question);
+      const box=element('textarea');
+      box.rows=2;box.value=q.answer;box.placeholder='Record the decision';
+      label.append(box);
+      const defer=element('input');
+      defer.type='checkbox';defer.checked=q.deferred;
+      const option=element('label');
+      option.append(defer,' Defer this question');
+      box.disabled=defer.checked;
+      defer.disabled=!!box.value.trim();
+      box.oninput=()=>{defer.disabled=!!box.value.trim();};
+      defer.onchange=()=>{box.disabled=defer.checked;};
+      card.append(label,option);group.append(card);
+      return {box,defer,q};
+    });
+    const save=element('button','Save answers','primary');
+    save.onclick=()=>{
+      const storyQuestions=fields.map(({box,defer,q})=>({...q,answer:box.value.trim(),deferred:defer.checked}));
+      if(JSON.stringify(storyQuestions)===JSON.stringify(questions)){render();return;}
+      if(!saveProblem({...state,storyQuestions,impactAssessment:{items:{},...state.impactAssessment,approved:false}})) return;
+      render();banner.textContent='Review answers saved.';
+    };
+    group.oninput=()=>{review.disabled=log.disabled=true;feedback.textContent='Save answers before leaving this screen.';};
+    group.append(save);panel.append(group);
+  }
   function storyContext(state) {
+    const review=decisions(state);
     return {stories:storiesOf(state).map(s=>({id:s.id,actor:s.actor,need:s.need,benefit:s.benefit,include:true})),
+      reviewDecisions:review.length?review:undefined,
       businessRules:enabled(state,'rules')?state.rulesText:undefined,
       nonFunctionalRequirements:enabled(state,'nfr')?state.nfrText:undefined};
   }
@@ -929,6 +1094,7 @@
     pendingArea.append(panel);
     panel.append(element('h3',requiredModels[relatedView] || optionalModels[relatedView]));
     if(relatedView==='stories') {
+      reviewStories(panel,state);
       if(!stories.length) panel.append(element('p','Add your first User Story to describe who needs what and why.'));
       for(const s of stories) {
         const card=element('article','','tile');
@@ -1026,6 +1192,10 @@
     config.disabled=requesting;
     config.onclick=configure;
     nav.append(config);
+    const history=element('button','Version history');
+    history.disabled=requesting;
+    history.onclick=versionHistory;
+    nav.append(history);
     return nav;
   }
 
@@ -1157,6 +1327,8 @@
         id:item.id, name:useCaseName(item), capability:assignedCapability(current)?.name,
         approved:impactAssessmentApproved(current),
         stories:storiesOf(current).map(s=>({...s,line:storyText(s)})), brief:enabled(current,'workflow')?current.brief:'',
+        saveVersion:()=>saveVersion('Jira CSV export').number,
+        questionsForReview:current.storyQuestions || [],
         nfr:enabled(current,'nfr')?current.nfrText:'',
         criteria:liveCriteria(current)?.items ?? expansion?.criteria.filter(c=>!reviews.some(r=>r.scenarioId===c.scenarioId && r.status==='rejected')),
         rules:enabled(current,'rules')?[...(expansion?.rules || []),...(current.rulesText || '').split('\n').filter(Boolean).map(statement=>({statement,scenarioId:'Use case'}))]:[]
@@ -1173,11 +1345,7 @@
     const status = byId('handover-status');
     const download = byId('handover-download');
     const item = selectedProblem();
-    const scoped=exportScope(state);
-    const expansion = enabled(state,'workflow') && currentExpansion(state) ? scoped.expansion : null;
-    const assessment = impactItems(state).map(model => ({
-      title: model.title, available: !!model.model, status: currentImpactDecision(state, model) ?? 'pending'
-    }));
+    const {assessment}=versionData(item,state);
     const name = useCaseName(item);
     const modelList = assessment.filter(model => model.available).map(model => model.title).join(', ');
     summary.textContent = name + ' · ZIP with the handover summary, use-case data' +
@@ -1187,18 +1355,8 @@
     download.onclick = () => {
       download.disabled = true;
       try {
-        const capability = assignedCapability(state);
-        const payload = { useCase: { id: item.id, name, subtitle: item.name }, capability: capability ? {
-          id: capability.id, name: capability.name, description: capability.description
-        } : null, state:scoped, expansion, assessment, impactApproved: impactAssessmentApproved(state),
-          acceptanceApproved: approvedCriteria(state) };
-        window.athenaHandover.download(payload, {
-          workflow: (diagram, type) => handoverWorkflowSvg(diagram, state.workflowLayouts?.[type]),
-          information: model => informationClassDiagram(model, 'information'),
-          component: model => informationClassDiagram(model, 'component'),
-          messaging: model => messagingSequenceDiagram(model),
-          mockup: model => mockupPreview(model)
-        });
+        const version=saveVersion('Impact assessment export');
+        downloadVersion(version);
         status.textContent = recordExport(item.id,null,'Impact ZIP') ? 'Handover ZIP downloaded.' : 'ZIP downloaded but handover status could not be saved.';
       } catch (error) {
         status.textContent = 'Could not prepare the handover ZIP. ' + error.message;
@@ -3659,6 +3817,9 @@
       typeof turn?.speaker === 'string' && typeof turn.message === 'string'))) {
       throw new Error('The saved workflow conversation is invalid.');
     }
+    if(state.storyQuestions!==undefined && (!Array.isArray(state.storyQuestions) ||
+      !state.storyQuestions.every(q=>typeof q?.storyId==='string' && typeof q.question==='string' &&
+        typeof q.answer==='string' && typeof q.deferred==='boolean'))) throw Error('Invalid story review.');
     if(state.enabledModels!==undefined && (!Array.isArray(state.enabledModels) ||
         !state.enabledModels.every(k=>Object.hasOwn(optionalModels,k)))) throw Error('Invalid model selection.');
     if(state.storyCriteria && (!Array.isArray(state.storyCriteria.items) || !state.storyCriteria.items.length ||
@@ -3746,6 +3907,9 @@
         !item.uml.links.every(l=>typeof l?.id==='string' && l.id!==item.id && ['include','extend'].includes(l.kind)) ||
         (item.uml.roles!=null && (!Array.isArray(item.uml.roles) || !item.uml.roles.every(role=>typeof role==='string')))))
         throw Error('Invalid use case relationships.');
+      if(item.requirementVersions!==undefined && (!Array.isArray(item.requirementVersions) ||
+        !item.requirementVersions.every((v,i)=>v?.number===i+1 && v.data?.useCase?.id===item.id &&
+          v.data.state && Array.isArray(v.data.assessment)))) throw Error('Invalid requirements history.');
       validateSaved(item.state);
     }
   }
