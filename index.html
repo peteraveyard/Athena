@@ -275,10 +275,29 @@ header #project-areas button[aria-pressed="true"]{border-color:#a78bec}
 #reports.inline form{max-height:none}
 #reports.inline section{overflow:visible}
 #special-notes textarea{display:block;width:100%;margin:6px 0 15px;padding:10px;font:inherit}
+.delivery{display:inline-block;padding:4px 8px;border-radius:8px;font:600 12px system-ui;white-space:nowrap}
+.delivery.sent{color:#12583e;background:#d9f5e5}
+.delivery.changed{color:#754305;background:#fff0c7}
+.delivery.neutral{color:#40526c;background:#eaf0f8}
+.use-case-nodes li>.delivery{display:table;margin:6px auto}
+#problem-picker .delivery{margin-left:6px}
+.story-dashboard{min-width:0;overflow-wrap:anywhere}
+.story-filters{display:flex;gap:12px;flex-wrap:wrap;margin:20px 0}
+.story-filters button{flex:1;text-align:left;min-width:130px;padding:14px;color:#253857}
+.story-filters strong{display:block;font-size:24px}
+.story-filters [aria-pressed=true]{background:#f1ebff;border-color:#7250bd;color:#4d308f}
+.story-dashboard input{width:100%;padding:12px;border:1px solid #bbc4d5;border-radius:8px}
+.story-scroll{overflow:auto;margin:16px 0}
+.story-dashboard table{width:100%;min-width:720px;border-collapse:collapse;font-size:14px;text-align:left}
+.story-dashboard th{background:#eff3fa}
+.story-dashboard :is(th,td){padding:14px 10px;border-bottom:1px solid #dde3ef;vertical-align:top}
+.story-dashboard td:first-child{width:38%;line-height:1.5}
+.story-dashboard small{display:block;color:#52627b;margin-top:4px}
+.story-dashboard td button{color:#542ea0;text-decoration:underline;background:none;border:0;padding:0;text-align:left;font-weight:650}
 </style>
 </head>
 <body>
-<header><img src="athena.png" width="142" height="56" alt="Athena by Obsidian"><nav aria-label="Main menu"><button id="save-project" type="button">Save</button><button id="open-settings" type="button" aria-haspopup="dialog">Project</button></nav><nav id="project-areas" aria-label="Project areas"><button type="button" data-area="capability" aria-pressed="false">Capability</button><button type="button" data-area="problem" aria-pressed="false">Use Case</button><button id="reporting-open" aria-haspopup="dialog" hidden>Earlier reporting draft</button></nav><p id="save-project-status" role="status"></p></header>
+<header><img src="athena.png" width="142" height="56" alt="Athena by Obsidian"><nav aria-label="Main menu"><button id="save-project" type="button">Save</button><button id="open-settings" type="button" aria-haspopup="dialog">Project</button></nav><nav id="project-areas" aria-label="Project areas"><button type="button" data-area="capability" aria-pressed="false">Capability</button><button type="button" data-area="problem" aria-pressed="false">Use Case</button><button type="button" data-area="dashboard" aria-pressed="false">Story dashboard</button><button id="reporting-open" aria-haspopup="dialog" hidden>Earlier reporting draft</button></nav><p id="save-project-status" role="status"></p></header>
 
 <div id="problem-items" class="project-items" hidden><div id="problem-picker" role="group" aria-label="Use cases"></div><button id="new-problem" type="button">+ New use case</button><button id="add-story" hidden>+ Add User Story</button><button id="view-stories" hidden>User Stories</button><button id="case-delete" hidden>Delete use case</button></div>
 <div class="shell">
@@ -550,10 +569,10 @@ render();
 <script src="diagnostic-ui.js?v=reporting"></script>
 <script src="project-storage.js?v=categories1"></script>
 <script src="capability-canvas.js?v=capability-links-1"></script>
-<script src="work-tickets.js?v=1"></script>
-<script src="report-models.js?v=jira1"></script>
+<script src="work-tickets.js?v=handover2"></script>
+<script src="report-models.js?v=handover2"></script>
 <script src="reporting.js?v=prompt1"></script>
-<script src="workflow-discovery.js?v=jira1"></script>
+<script src="workflow-discovery.js?v=handover2"></script>
 <script src="handover.js?v=models1"></script>
 
 </body>

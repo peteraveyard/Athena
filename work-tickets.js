@@ -157,9 +157,12 @@
           link.href=URL.createObjectURL(file);
           link.download=data.name.replace(/[^a-z0-9_-]+/gi,'-')+'-Jira.csv';
           link.click();
+          const ids=rows.filter(r=>r.select.checked && !r.key.value.trim()).map(r=>r.id);
+          banner.textContent=window.athenaWorkflow.recordExport(data.id,ids,'Jira CSV')
+            ? 'Jira CSV prepared. Save Jira keys after import.' : 'CSV prepared but handover status could not be saved.';
           setTimeout(()=>URL.revokeObjectURL(link.href),30000);
         }
-        banner.textContent=file?'Jira CSV prepared. Save Jira keys after import.':'Jira links saved.';
+        if(!file) banner.textContent='Jira links saved.';
       } catch(error) {feedback.textContent=error.message;}
     }
     download.onclick=()=>submit(true);

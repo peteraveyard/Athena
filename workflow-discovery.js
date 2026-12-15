@@ -231,6 +231,120 @@
   byId('add-story').onclick = ()=>editManualStory();
   byId('view-stories').onclick = showStories;
 
+  function allStories(item) {
+    return item.state.reporting?.requirements?.stories ?? item.state.manualStories ?? [];
+  }
+
+  function storyVersion(s) {
+    return JSON.stringify([s.actor,s.need,s.benefit,s.sources,s.rules?.map(r=>[r.question,r.answer])]);
+  }
+
+  // Store the version of each exported story, independently of approvals and Jira keys.
+  function recordExport(id,ids,format) {
+    const item=problemItems().find(i=>i.id===id);
+    if(!item) return false;
+    const slot='case-'+id;
+    const saved=diagnosticState.handovers || {};
+    const at=new Date().toISOString();
+    const entries={...saved[slot],last:{at,format}};
+    for(const s of allStories(item)) {
+      if(s.include!==false && (!ids || ids.includes(s.id)))
+        entries['story-'+s.id]={at,format,version:storyVersion(s)};
+    }
+    if(!saveDiagnostic({...diagnosticState,handovers:{...saved,[slot]:entries}})) return false;
+    renderItems(activeArea==='problem');
+    return true;
+  }
+
+  function delivery(item) {
+    const slot='case-'+item.id;
+    const saved=diagnosticState.handovers?.[slot] || {};
+    const jira=diagnosticState.jiraTickets?.[slot] || {};
+    const rows=allStories(item).map(s=>{
+      const ticket=jira[s.id];
+      const event=saved['story-'+s.id] || (ticket?.sent && {at:ticket.sent,format:'Jira CSV'});
+      const status=s.include===false?'Excluded':!event?'In progress':
+        event.version && event.version!==storyVersion(s)?'Changed since handover':'Handed over';
+      return {s,status,event,key:ticket?.key};
+    });
+    const included=rows.filter(r=>r.status!=='Excluded');
+    const done=included.filter(r=>r.status==='Handed over').length;
+    const last=saved.last || Object.values(jira).some(t=>t.sent);
+    const status=done && done===included.length?'Handed over':done?'Part handed over':
+      included.some(r=>r.event)?'Changed since handover':last?(included.length?'Part handed over':'Handed over'):'In progress';
+    return {rows,status};
+  }
+
+  function badge(status) {
+    const tone=status==='Handed over'?'sent':status==='In progress'||status==='Excluded'?'neutral':'changed';
+    return element('span',status,'delivery '+tone);
+  }
+
+  function dashboard() {
+    const host=element('div','','story-dashboard');
+    pendingArea.append(host);
+    const items=problemItems();
+    const rows=items.flatMap(item=>{
+      const capability=assignedCapability(item.state)?.name || 'Unassigned';
+      return delivery(item).rows.map(row=>({...row,item,capability}));
+    });
+    host.append(element('h2','User Stories'),element('p',activeProject().name+' · '+items.length+' use cases'));
+    const filters=element('div','','story-filters');
+    const search=element('input');
+    search.type='search';
+    search.placeholder='Search stories, use cases, capabilities or Jira keys';
+    search.setAttribute('aria-label',search.placeholder);
+    const scroll=element('div','','story-scroll');
+    const table=element('table');
+    const head=table.createTHead().insertRow();
+    for(const name of ['User Story','Parent use case','Status','Last handover','Jira key']) head.append(element('th',name));
+    const body=table.createTBody();
+    const note=element('p');
+    note.setAttribute('role','status');
+    scroll.append(table);
+    host.append(filters,search,scroll,note,element('small','Handover records a Jira CSV or impact assessment ZIP export. Changed stories need a new export. Older ZIP downloads were not recorded.'));
+    let selected='All';
+    function draw() {
+      const query=search.value.trim().toLowerCase();
+      body.replaceChildren();
+      for(const b of filters.children) b.setAttribute('aria-pressed',String(b.dataset.filter===selected));
+      for(const {s,status,event,key,item,capability} of rows) {
+        if(selected!=='All' && selected!==status) continue;
+        const story='As the '+s.actor+', I want '+s.need+', so that I '+s.benefit;
+        const name=useCaseName(item);
+        if(![story,s.id,name,capability,key,item.id].join(' ').toLowerCase().includes(query)) continue;
+        const tr=body.insertRow();
+        tr.insertCell().append(element('strong',s.id),element('div',story));
+        const link=taskAction(name,()=>{
+          if(requesting) return;
+          activeArea='problem';
+          showUseCaseDiagram=true;
+          useCaseCapabilityId=null;
+          selectProblem(item.id);
+        });
+        tr.insertCell().append(link,element('small',capability));
+        tr.insertCell().append(badge(status));
+        const date=tr.insertCell();
+        if(event) date.append(element('span',new Date(event.at).toLocaleDateString('en-GB')),element('small',event.format));
+        else date.textContent='—';
+        tr.insertCell().textContent=key || '—';
+      }
+      note.textContent=!rows.length?'No User Stories yet. Add a story to a use case to see it here.':
+        body.rows.length?'Showing '+body.rows.length+' of '+rows.length+' stories':'No matching stories.';
+    }
+    for(const label of ['All','In progress','Handed over','Changed since handover','Excluded']) {
+      const count=label==='All'?rows.length:rows.filter(r=>r.status===label).length;
+      if(!count && ['Excluded','Changed since handover'].includes(label)) continue;
+      const button=element('button');
+      button.dataset.filter=label;
+      button.append(element('strong',String(count)),label);
+      button.onclick=()=>{selected=label;draw();};
+      filters.append(button);
+    }
+    search.oninput=draw;
+    draw();
+  }
+
   function renderItems(isProblem) {
     const active = isProblem && !showUseCaseDiagram && selectedProblem();
     const count = active ? (active.state.reporting?.requirements?.stories ?? manualStories(active)).length : 0;
@@ -246,6 +360,8 @@
     const selected = selectedProblem()?.id;
     picker.replaceChildren(...items.map(item => {
       const link = element('button', useCaseName(item));
+      const status=delivery(item).status;
+      if(status!=='In progress') link.append(badge(status));
       link.type = 'button';
       link.disabled = requesting;
       if (item.id === selected) link.setAttribute('aria-current', 'true');
@@ -267,7 +383,7 @@
   function updateNavigation() {
     for (const button of areaButtons) {
       const area = button.dataset.area;
-      const started = area === 'capability' ? capabilityStarted() : area === 'problem' && problemStarted();
+      const started = area === 'dashboard' ? problemItems().some(i=>allStories(i).length) : area === 'capability' ? capabilityStarted() : area === 'problem' && problemStarted();
       button.dataset.started = String(started);
       button.setAttribute('aria-description', started ? 'Started' : 'No saved work');
       button.setAttribute('aria-pressed', String(activeArea === area));
@@ -539,7 +655,7 @@
         const open = element('button', useCaseName(item), 'use-case-node');
         open.type = 'button';
         open.addEventListener('click', () => selectProblem(item.id));
-        row.append(open);
+        row.append(open,badge(delivery(item).status));
         cases.append(row);
       }
       diagram.append(cases);
@@ -751,7 +867,7 @@
           messaging: model => messagingSequenceDiagram(model),
           mockup: model => mockupPreview(model)
         });
-        status.textContent = 'Handover ZIP downloaded.';
+        status.textContent = recordExport(item.id,null,'Impact ZIP') ? 'Handover ZIP downloaded.' : 'ZIP downloaded but handover status could not be saved.';
       } catch (error) {
         status.textContent = 'Could not prepare the handover ZIP. ' + error.message;
       } finally {
@@ -2939,7 +3055,7 @@
     if (isCapability) renderCapabilityTasks();
     capabilityWorkspace.hidden = !isCapability;
     if (!specialist || selectedProblem()?.type!=='Reporting') {
-      const screen=isCapability?'capability':isUseCaseDiagram?'diagram':specialist?'non-functional':relatedView;
+      const screen=activeArea==='dashboard'?'story dashboard':isCapability?'capability':isUseCaseDiagram?'diagram':specialist?'non-functional':relatedView;
       showPrompt(screen,isProblem || isCapability);
     }
     pendingArea.hidden = !isPending;
@@ -2955,7 +3071,8 @@
     byId('overview-viewport').style.height = '';
     if (!isProblem) {
       pendingArea.replaceChildren();
-      if (isUseCaseDiagram) renderUseCaseDiagram();
+      if (activeArea==='dashboard') dashboard();
+      else if (isUseCaseDiagram) renderUseCaseDiagram();
       else if (specialist) specialistView(selectedProblem());
       else if (isMockups) renderMockups(state);
       else if (isRelatedModel) renderRelatedModel(state, relatedView);
@@ -3341,7 +3458,7 @@
   }
 
   window.athenaWorkflow = {
-    render, send, validateSaved, validateItems, resetProject, updateNavigation,
+    recordExport, render, send, validateSaved, validateItems, resetProject, updateNavigation,
     openCapabilityUseCases,
     capabilitySelected: () => activeArea === 'capability',
     assignmentContext: () => activeArea === 'capability' && !!problemState().capabilityAssignment,

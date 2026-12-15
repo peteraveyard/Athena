@@ -413,6 +413,8 @@
     const {source,...models}=m;
     files.set('report.json',JSON.stringify({useCase:ctx.name,id:ctx.id,capability:ctx.capability,requirements:draft,models},null,2));
     window.athenaHandover.downloadFiles(ctx.name,files);
+    if(!window.athenaWorkflow.recordExport(ctx.id,selections(draft).map(s=>s.id),'Impact ZIP'))
+      alert('ZIP downloaded but handover status could not be saved.');
   }
   function mount({host,state,context,save,render,current,open,code}) {
     const draft=current ? state.requirements : null;
