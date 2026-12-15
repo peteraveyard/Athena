@@ -152,7 +152,7 @@
       if (story.manual) {
         const edit = element('button','Edit');
         edit.onclick = ()=>editManualStory(story);
-        card.append(edit);
+        card.append(edit,deleteStoryButton(story));
       }
       storyDialog.append(card);
     }
@@ -160,6 +160,54 @@
     close.onclick = ()=>storyDialog.close();
     storyDialog.append(close);
     if (!storyDialog.open) storyDialog.showModal();
+  }
+  function deleteStoryButton(story) {
+    const button=element('button','Delete story');
+    button.type='button';
+    button.style.cssText='margin-left:12px;color:#922738;background:white';
+    button.disabled=requesting;
+    button.onclick=()=>{
+      const item=selectedProblem();
+      if(!item || requesting || !story.manual || !allStories(item).includes(story) ||
+         document.querySelector('#reports form[inert]')) {
+        alert('Reopen User Stories after the current update finishes.');
+        return;
+      }
+      const id=story.id;
+      const slot='case-'+item.id;
+      const ticket=diagnosticState.jiraTickets?.[slot]?.[id];
+      const recorded=ticket || diagnosticState.handovers?.[slot]?.['story-'+id] ||
+        versions(item).some(entry=>allStories(entry.data).some(row=>row.id===id));
+      const warning=recorded?'Saved versions and handover records will remain. Any Jira ticket will stay in Jira.':'';
+      if(!confirm(['Delete '+id+' from '+useCaseName(item)+'?',storyText(story),
+        'This removes its review questions and unlinks its acceptance criteria. Review the remaining criteria and impact assessment again.',warning].filter(Boolean).join('\n\n'))) return;
+      const next=structuredClone(item.state);
+      const draft=next.reporting?.requirements;
+      const stories=draft?.stories ?? next.manualStories;
+      stories.splice(stories.findIndex(row=>row.id===id),1);
+      if(!recorded && !next.reporting && id==='US-'+String(next.manualSerial).padStart(3,'0')) next.manualSerial--;
+      if(next.storyQuestions) next.storyQuestions=next.storyQuestions.filter(q=>q.storyId!==id);
+      if(next.storyCriteria){
+        const items=next.storyCriteria.items.map(c=>({...c,storyIds:c.storyIds.filter(key=>key!==id)}))
+          .filter(c=>c.storyIds.length);
+        if(items.length) next.storyCriteria={...next.storyCriteria,items,source:'',approved:false};
+        else delete next.storyCriteria;
+      }
+      if(draft){
+        delete draft.approval;
+        delete draft.approver;
+        delete next.reporting.modelView;
+        draft.editingRevision=true;
+        next.reporting.page='stories';
+      }
+      if(next.impactAssessment) next.impactAssessment.approved=false;
+      if(!saveProblem(next)){alert('Could not save the deletion. Please retry.');return;}
+      const reopen=storyDialog.open;
+      render();
+      if(reopen) showStories();
+      banner.textContent=id+' deleted from '+useCaseName(item)+'.';
+    };
+    return button;
   }
   function editManualStory(previous) {
     const item = selectedProblem();
@@ -1099,6 +1147,7 @@
       for(const s of stories) {
         const card=element('article','','tile');
         card.append(element('strong',s.id),element('p',storyText(s)),taskAction('Edit story',()=>editManualStory(s)));
+        if(s.manual) card.append(deleteStoryButton(s));
         panel.append(card);
       }
       panel.append(taskAction('Add User Story',()=>editManualStory()));
