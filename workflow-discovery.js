@@ -16,6 +16,14 @@
   const modelViews = ['information', 'component', 'messaging'];
   const modelTitles = { information: 'Information Model', component: 'Component Model', messaging: 'Messaging Model' };
   let styleReferenceMessage = '';
+  const designModels=new Map([['gpt-5.4-mini','GPT-5.4 mini'],['gpt-5.4','GPT-5.4'],['gpt-5.5','GPT-5.5'],['gpt-4.1-mini','GPT-4.1 mini (legacy)']]);
+  const designChoices=new Map(),previousDesigns=new Map();
+  function designModel(state){
+    const current=designChoices.get(selectedProblem()?.id) || state.mockupDraft?.modelId;
+    return designModels.has(current)?current:'gpt-5.4-mini';
+  }
+  function designLabel(draft){return designModels.get(draft?.modelId) || 'Earlier draft';}
+
   let useCaseCapabilityId = null;
   let triageOpen = false;
   let expandingWorkflow = false;
@@ -450,6 +458,7 @@
   }
 
   function resetProject() {
+    designChoices.clear();previousDesigns.clear();
     inputDrafts.clear();
     responses.clear();
     promptView=null;
@@ -1901,6 +1910,24 @@
     title.id = 'mockups-title';
     title.tabIndex = -1;
     pendingArea.append(title, element('p', useCaseName(selectedProblem())), relatedModelLinks());
+    const caseId=selectedProblem().id;
+    const tools=element('div');
+    tools.style.cssText='margin:18px 0 8px;display:flex;align-items:end;gap:12px;flex-wrap:wrap';
+    const modelLabel=element('label','Mockup model');
+    modelLabel.style.cssText='display:grid;gap:6px;font-weight:600';
+    const select=element('select');
+    select.id='mockup-model';
+    for(const [id,name] of designModels) select.add(new Option(name,id));
+    select.value=designModel(state);
+    select.disabled=requesting;
+    select.onchange=()=>designChoices.set(caseId,select.value);
+    modelLabel.append(select);
+    const generate=element('button',state.mockupDraft?'Rebuild with selected model':'Build with selected model','primary');
+    generate.type='button';
+    generate.disabled=requesting;
+    generate.onclick=()=>buildMockup(state);
+    tools.append(modelLabel,generate);
+    pendingArea.append(tools,element('small','For this use case’s mockups only. Building uses your OpenAI API account. Costs and access vary by model.'));
     const message = element('p', styleReferenceMessage, 'mockup-upload-status');
     message.setAttribute('role', 'status');
     pendingArea.append(message);
@@ -1924,7 +1951,25 @@
     }
     if(state.mockupDraft?.spectrum && state.mockupDraft.sourceKey!==mockupKey(state,currentExpansion(state)))
       pendingArea.append(element('p','This preview predates the current requirements or has no coverage record. Select Rebuild mockup to refresh it.'));
-    if (state.mockupDraft) pendingArea.append(mockupPreview(state.mockupDraft));
+    if(state.mockupDraft){
+      const current=state.mockupDraft;
+      const prior=previousDesigns.get(caseId);
+      const preview=element('div');
+      if(prior && prior.current===current){
+        const toggle=element('button','View previous · '+designLabel(prior.old));
+        toggle.type='button';
+        let previous=false;
+        toggle.onclick=()=>{
+          previous=!previous;
+          toggle.textContent=previous?'Return to latest · '+designLabel(current):'View previous · '+designLabel(prior.old);
+          preview.replaceChildren(mockupPreview(previous?prior.old:current));
+        };
+        tools.append(toggle);
+        pendingArea.append(element('small','Compare during this session. Saving and exporting use the latest draft.'));
+      }
+      preview.append(mockupPreview(current));
+      pendingArea.append(preview);
+    }
     if(needsSpectrum(state) && !state.mockupDraft?.spectrum) {
       const preview=element('button',reference?'Build spectrum from style guide':'Use spectrum analyser layout','primary');
       preview.disabled=requesting;
@@ -1992,11 +2037,12 @@
   }
 
   async function requestMockup(state, expansion, message) {
+    const modelId=designModel(state);
     const response = await fetch('/api/diagnostic', {
       method: 'POST',
       signal: AbortSignal.timeout(150000),
       headers: { 'Content-Type': 'application/json', 'X-Athena-Access-Code': accessField.value },
-      body: JSON.stringify({ phase: 'mockup', message,
+      body: JSON.stringify({ phase: 'mockup', modelId, message,
         context: { spectrumLayout:needsSpectrum(state) || !!state.mockupDraft?.spectrum, useCase: useCaseName(selectedProblem()), brief: enabled(state,'workflow')?state.brief:'',
           ...storyContext(state),criteria:liveCriteria(state)?.items,
           workflowCriteria:enabled(state,'workflow')?expansion?.criteria:undefined,
@@ -2008,8 +2054,9 @@
     if (!response.ok || !mockupDraft?.states?.length) {
       throw new Error(mockupDraft?.error || 'Athena could not build the mockup. Try again.');
     }
+    if(mockupDraft.modelId!==modelId)throw Error('Could not verify the selected model. Refresh Athena and retry.');
     if(needsSpectrum(state) || state.mockupDraft?.spectrum) {
-      mockupDraft.spectrum=state.mockupStyleReference ? (mockupDraft.spectrum || {plot:mockupDraft.style?.panel,mix:mockupDraft.accent}) : {};
+      mockupDraft.spectrum ??= {plot:mockupDraft.style?.panel,mix:mockupDraft.accent};
       const ids=storiesOf(state).map(s=>s.id);
       if(!mockupDraft.states.every(s=>s.kind && Array.isArray(s.storyIds) && Array.isArray(s.rows)))
         throw Error('The server returned an older mockup format. Refresh Athena and retry.');
@@ -2034,7 +2081,7 @@
     }
     const expansion = currentExpansion(state);
     requesting = true;
-    styleReferenceMessage = 'Athena is building the mockup…';
+    styleReferenceMessage = 'Building with '+designModels.get(designModel(state))+'…';
     render();
     byId('mockups-title').scrollIntoView({ block: 'start' });
     let saved=false;
@@ -2042,6 +2089,7 @@
       const mockupDraft = await requestMockup(state, expansion, instruction);
       if (problemState() !== state || !saveProblem({ ...state, mockupDraft, impactAssessment:{items:{},...state.impactAssessment,approved:false} })) throw new Error('Athena could not save the draft mockup.');
       saved=true;
+      if(state.mockupDraft) previousDesigns.set(selectedProblem().id,{old:state.mockupDraft,current:problemState().mockupDraft});
       styleReferenceMessage = mockupDraft.missing?.length ? 'Partial draft saved. Review the unmapped User Stories below.' : 'Draft mockup saved with this use case.';
     } catch (error) {
       styleReferenceMessage = 'Rebuild failed. '+error.message+(state.mockupDraft?' The previous draft is unchanged.':'');
@@ -2117,7 +2165,7 @@
     const reference=distance(mix,ref)>95?ref:(dark?['#ffb66d','#52e5d7']:['#a33b11','#006282']).sort((a,b)=>distance(mix,b)-distance(mix,a))[0];
     const [mixCrest,refCrest]=crestReadings(draft);
     const svg=svgElement('svg',{viewBox:'0 0 1000 540',width:'100%',role:'img','aria-label':'Illustrative spectrum. Main mix bus crest factor '+mixCrest+' dB. Reference crest factor '+refCrest+' dB.',
-      'font-family':draft.style?.font==='mono'?'monospace':'system-ui,sans-serif'});
+      'font-family':designFont(draft.style)});
     svg.style.display='block';
     const add=(tag,attrs)=>{const n=svgElement(tag,attrs);svg.append(n);return n;};
     const text=(x,y,value,size=14,fill=ink,anchor='start',weight=500,opacity=1)=>{
@@ -2189,7 +2237,10 @@
     return svg;
   }
 
-  function analyserPanel(screen,theme){
+  function designFont(style){
+    return style?.font==='mono'?'ui-monospace,Consolas,monospace':style?.font==='serif'?'Georgia,serif':'system-ui,sans-serif';
+  }
+  function analyserPanel(screen,theme,style={}){
     const panel=element('div');
     const put=(parent,tag,value,style)=>{
       const node=element(tag,value);
@@ -2204,11 +2255,22 @@
     if(!rows.length&&!screen.fieldLabel&&!action&&!screen.feedback)return panel;
     panel.style.cssText='background:#191d24;color:#eff4fa;padding:18px;border-radius:12px;display:grid;gap:12px;font:15px system-ui;overflow-wrap:anywhere';
     const line='display:grid;grid-template-columns:minmax(100px,1fr) minmax(0,2fr);align-items:center;gap:14px;background:#252c36;padding:14px;border-radius:8px';
-    const pill='display:inline-block;border:1px solid #738299;border-radius:6px;padding:7px 12px;margin:3px;color:#fff';
+    const gap=style.density==='compact'?8:style.density==='spacious'?22:14;
+    const radius=style.corners==='square'?0:style.corners==='rounded'?16:8;
+    const foreground=hex=>{
+      const [r,g,b]=hex.slice(1).match(/../g).map(n=>parseInt(n,16)/255).map(x=>x<=.04045?x/12.92:((x+.055)/1.055)**2.4);
+      return .2126*r+.7152*g+.0722*b>.18?'#10131a':'#ffffff';
+    };
+    const surface=colour(style.background,'#191d24'),card=colour(style.panel,'#252c36');
+    Object.assign(panel.style,{background:surface,color:foreground(surface),fontFamily:designFont(style),padding:gap+'px',gap:gap+'px',borderRadius:radius+'px',fontVariantNumeric:'tabular-nums'});
+    if(style.arrangement==='split' && rows.length>1) panel.style.gridTemplateColumns='repeat(auto-fit,minmax(min(100%,max(310px,46%)),1fr))';
+    const pill='display:inline-block;border:1px solid #738299;border-radius:6px;padding:7px 12px;margin:3px;color:inherit';
 
     const extent=Math.max(3,...rows.map(r=>Math.abs(parseFloat(r.value))||0));
     rows.forEach((r,index)=>{
       const row=put(panel,'div','',line);
+      Object.assign(row.style,{background:card,color:foreground(card),padding:gap+'px',borderRadius:radius+'px'});
+      if(style.arrangement==='split'||screen.kind==='meters')row.style.gridTemplateColumns='minmax(0,1fr)';
       put(row,'strong',r.label,'font-size:15px');
       const value=put(row,'div','','min-width:0');
       const readings=readingPair(r.value);
@@ -2216,7 +2278,7 @@
         value.style.cssText='display:grid;grid-template-columns:1fr 1fr;gap:10px';
         readings.forEach((v,j)=>{
           const cell=put(value,'div','','border-left:4px solid '+(j?ref:mix)+';padding-left:10px');
-          put(cell,'small',j?'REFERENCE':'MAIN MIX','display:block;font-size:11px;color:#c4cad2');
+          put(cell,'small',j?'REFERENCE':'MAIN MIX','display:block;font-size:11px;opacity:.8');
           put(cell,'b',v,'font-size:19px');
         });
       } else if(screen.kind==='controls'){
@@ -2235,18 +2297,20 @@
           plot.append(svgElement('polyline',{points:points.join(' '),stroke:c,'stroke-width':2,fill:'none','stroke-dasharray':j?'6 3':'none'}));
         });
         value.append(plot);
-        put(value,'div','0:00  ·  1:00  ·  2:00  ·  3:00     /     '+r.value,'color:#dce5f1');
+        put(value,'div','0:00  ·  1:00  ·  2:00  ·  3:00     /     '+r.value,'color:inherit');
       } else put(value,'span',r.value,'line-height:1.5');
     });
     if(screen.fieldLabel)put(panel,'div',screen.fieldLabel+'   ·   '+screen.fieldValue,pill);
-    if(screen.feedback)put(panel,'div',screen.feedback,'color:#dbe4ed;line-height:1.5');
-    if(action)put(panel,'strong',action,pill+';justify-self:start;background:#354353');
+    if(screen.feedback)put(panel,'div',screen.feedback,'line-height:1.5');
+    if(action)put(panel,'strong',action,pill+';justify-self:start;background:#354353;color:white');
+    for(const child of panel.children) if(!child.style.gridTemplateColumns)child.style.gridColumn='1/-1';
+
     return panel;
   }
 
   function mockupPreview(draft) {
     const section = element('section', '', 'mockup-preview');
-    const title = element('h3', draft.title + ' · Draft');
+    const title = element('h3', draft.title + ' · Draft'+(draft.modelId?' · '+designLabel(draft):''));
     title.id = 'mockup-preview-title';
     title.tabIndex = -1;
     if(draft.spectrum) {
@@ -2270,7 +2334,7 @@
         const ids=[...(screen.storyIds||[]),...(screen.scenarioIds||[])];
         part.append(element('h4',(i+1)+' · '+screen.title+(ids.length?'   ·   '+ids.join(', '):'')));
         if(screen.kind==='spectrum'||screen.kind==='setup') part.append(spectrum(draft,screen.kind==='setup'?screen:false));
-        part.append(analyserPanel(screen,draft.spectrum));
+        part.append(analyserPanel(screen,draft.spectrum,draft.style));
         section.append(part);
       });
       if(draft.style?.cues?.length) section.append(element('p',draft.style.cues.join(' ')));

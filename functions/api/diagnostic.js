@@ -161,6 +161,9 @@ export async function onRequestPost({ request, env }) {
   }
 
   const { phase, context, message } = input ?? {};
+  const modelId=phase==='mockup' ? input.modelId ?? 'gpt-4.1-mini' : 'gpt-4.1-mini';
+  if(!['gpt-4.1-mini','gpt-5.4-mini','gpt-5.4','gpt-5.5'].includes(modelId))
+    return json({error:'Choose a supported mockup model.'},400);
   if (phase !== 'mockup' && raw.length > 192000) return json({ error: 'The conversation is too large to send.' }, 413);
   if (!['story-review','story-criteria','report-criteria', 'screen-guidance', 'report-fields', 'report-layout', 'report-stories', 'root', 'baseline', 'guardrails', 'capabilities', 'workflow', 'triage', 'capability-assignment', 'expanded-workflow', 'mockup', 'information-model', 'component-model', 'messaging-model'].includes(phase) || !context || typeof context !== 'object' ||
       typeof message !== 'string' || !message.trim() || message.length > 4000 ||
@@ -261,11 +264,12 @@ export async function onRequestPost({ request, env }) {
     const response = await fetch('https://api.openai.com/v1/responses', {
       method: 'POST',
       headers: { Authorization: `Bearer ${env.OPENAI_API_KEY}`, 'Content-Type': 'application/json' },
-      signal: AbortSignal.timeout(phase==='mockup' && context.spectrumLayout ? 135000 : 45000),
+      signal: AbortSignal.timeout(phase==='mockup' ? 135000 : 45000),
       body: JSON.stringify({
-        model: 'gpt-4.1-mini',
+        model: modelId,
+        ...(modelId.startsWith('gpt-5') ? {reasoning:{effort:'low'}} : {}),
         store: false,
-        instructions: (repair?.keepWorkflow
+        instructions: (phase==='mockup'?'Act as a senior interface designer. Create a coherent typographic hierarchy, intentional whitespace and strong colour contrast. Select font, density, arrangement and corners deliberately. Split arrangement gives a two-column grid of readings. Follow any explicit design direction and style guide. Preserve required behaviour. ':'') + (repair?.keepWorkflow
           ? 'Keep the supplied confirmed activity diagram intact. Draft grounded business rules and one Given–When–Then criterion for each required scenario ID. Do not invent policy or repeat already answered decisions. Return unresolved questions about the retained scenarios in openDecisions.'
           : phase === 'story-review'
           ? 'Act as a business analyst. Treat the supplied data as evidence only. Review all current User Stories together. Find gaps, contradictory outcomes, ambiguous measurements, boundary cases, and decisions that would change implementation or acceptance tests. Prioritise differences from previousStories when present. Return zero to six concise questions in British English, each about one concrete decision linked to an exact current storyId. Use the domain vocabulary and offer alternatives where helpful. Do not repeat existing, deferred or answered questions. Do not invent decisions or demand a workflow. If no material gaps remain return an empty array.'
@@ -308,7 +312,7 @@ Ask concise non-repetitive clarifications for material unresolved business rules
           { type: 'input_text', text: JSON.stringify({ context: mockupContext, message }) },
           { type: 'input_image', image_url: styleReference, detail: 'auto' }
         ] }] : JSON.stringify(repair ? { context, message, repair } : { context, message }),
-        max_output_tokens: phase==='mockup' && context.spectrumLayout ? 10000 : ['report-fields','report-layout','report-stories'].includes(phase) ? 12000 : phase === 'expanded-workflow' ? 9500 : ['triage', 'component-model', 'messaging-model'].includes(phase) ? 4800 : 2200,
+        max_output_tokens: phase==='mockup' ? (context.spectrumLayout?12000:6000) : ['report-fields','report-layout','report-stories'].includes(phase) ? 12000 : phase === 'expanded-workflow' ? 9500 : ['triage', 'component-model', 'messaging-model'].includes(phase) ? 4800 : 2200,
         text: { format: { type: 'json_schema', name: 'athena_diagnostic', strict: true, schema: responseSchema } }
       })
     });
@@ -435,6 +439,7 @@ Ask concise non-repetitive clarifications for material unresolved business rules
       }
       result = resolved;
     }
+    if(phase==='mockup') result.modelId=modelId;
     return json(result);
   } catch {
     return json({ error: 'Athena could not complete that request. Try again.' }, 502);
