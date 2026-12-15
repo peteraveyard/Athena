@@ -18,7 +18,7 @@
     return [s.line || ('As the '+s.actor+', I want '+s.need+', so that I '+s.benefit),
       section('Acceptance criteria'+shared,criteria),section('Business rules'+shared,rules),
       section('Deferred questions',(s.rules || []).filter(r=>!r.answer?.trim()).map(r=>r.question)),
-      section('Data fields',fields),section('Source questions',questions),
+      section('Non-functional requirements',data.nfr?[data.nfr]:[]),section('Data fields',fields),section('Source questions',questions),
       p && section('Presentation',[...p.formats,...p.devices,p.notes].filter(Boolean))
     ].filter(Boolean).join('\n\n');
   }

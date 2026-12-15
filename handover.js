@@ -104,14 +104,22 @@ section{margin:16px 0}h2,h3,h4,p{margin:0 0 10px}button,input{font:inherit}
       state.evaluation?.value && '**Value of the change:** ' + state.evaluation.value
     ].filter(Boolean));
     section('Review status', bullets([
+      ...(state.enabledModels && !state.enabledModels.includes('workflow')?[]:[
       'Blue-Sky workflow: ' + (state.diagram && state.confirmedRevision === state.revision ? 'Confirmed' : 'Draft or missing'),
       'Expanded workflow: ' + (expansion?.verified ? 'Verified' : 'Draft or missing'),
       'Scenario Triage: ' + (state.triage?.confirmed && state.triage.workflowRevision === state.revision ? 'Confirmed' : 'Pending'),
+      ]),
       'Acceptance criteria: ' + (acceptanceApproved ? 'Approved' : 'Pending'),
       'Impact assessment: ' + (impactApproved ? 'Approved' : 'Pending')
     ]));
     if (state.manualStories?.length) section('Manually added User Stories', bullets(state.manualStories.map(s =>
-      s.id+' · As the '+s.actor+', I want '+s.need+', so that I '+s.benefit)));
+      s.id+' · As the '+s.actor.replace(/^the\s+/i,'')+', I want '+s.need+', so that I '+s.benefit.replace(/^(so that )?I\s+/i,''))));
+    if(state.storyCriteria) section('Story acceptance criteria',[
+      ...(state.storyCriteria.stale?['Earlier version — review required']:[]),
+      ...state.storyCriteria.items.flatMap(c=>['### '+c.id+' · '+c.title+' ('+c.storyIds.join(', ')+')','','Given '+c.given,'','When '+c.when,'','Then '+c.then,''])
+    ]);
+    if(state.nfrText) section('Non-functional requirements',[state.nfrText]);
+    if(state.rulesText) section('Additional business rules',[state.rulesText]);
     section('Impact assessment checklist', bullets(assessment.map(item => item.title + ' — ' +
       (item.status === 'not-applicable' ? 'Not applicable' : item.status === 'approved' ? 'Approved' : 'Pending') +
       (item.available ? '' : ' · No saved model'))));

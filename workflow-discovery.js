@@ -96,7 +96,8 @@
       .filter(n=>n.getClientRects().length && (!['checkbox','radio'].includes(n.type)||n.checked))
       .map(n=>[n.closest('label')?.firstChild?.textContent?.trim() || n.placeholder || n.type,n.value])
       .slice(0,80);
-    const context={screen, useCase:showUseCaseDiagram ? null : useCaseName(selectedProblem()),
+    const context={screen, ...(activeArea==='problem' && !showUseCaseDiagram && selectedProblem()?.type!=='Reporting' ?
+      {selectedModels:problemState().enabledModels ?? defaults,...storyContext(problemState())}:{}), useCase:showUseCaseDiagram ? null : useCaseName(selectedProblem()),
       visibleText:pendingArea.innerText.slice(0,24000), fields:JSON.stringify(fields).slice(0,16000),
       previousReply:responses.get(key)?.slice(0,3000)};
     pendingPrompts.add(key);
@@ -175,7 +176,7 @@
       const label = element('label',title);
       const box = element(key==='actor'?'input':'textarea');
       box.required = true;
-      box.placeholder = hint;
+      box.placeholder = report ? hint : ({actor:'Role',need:'to achieve an outcome',benefit:'can realise a benefit'})[key];
       box.value = previous?.[key] ?? (key==='actor' && roles.length===1 ? roles[0] : '');
       box.oninput = ()=>box.setCustomValidity(box.value.trim()?'':'Enter a value.');
       fields[key] = box;
@@ -220,6 +221,7 @@
         requirements.editingRevision = true;
         if (['stories','rules','approval','summary'].includes(next.reporting.page)) next.reporting.page='stories';
       }
+      if(next.impactAssessment) next.impactAssessment.approved=false;
       if (!saveProblem(next)) {error.textContent='Could not save the story. Please retry.';return;}
       storyDialog.close();
       render();
@@ -477,9 +479,10 @@
         ? () => openTriage(state)
         : guide(workflowReady(state) ? 'Assign this problem situation to a capability first.'
           : 'Resolve open questions and confirm the Blue-Sky workflow first.')],
-      ['Verify the expanded workflow and business rules', !!currentExpansion(state)?.verified && !currentExpansion(state)?.pendingRelatedModels?.length,
+      [enabled(state,'rules')?'Verify the expanded workflow and business rules':'Verify the expanded workflow', !!currentExpansion(state)?.verified && !currentExpansion(state)?.pendingRelatedModels?.length,
         () => openExpansion(state)]
     ];
+    if(state.enabledModels) tasks.push(['Create User Stories',!!storiesOf(state).length,()=>goModel('stories')]);
     const next = tasks.findIndex(([, done]) => !done);
     const list = byId('workflow-task-list');
     list.replaceChildren(...tasks.map(([label, done, handler], index) => {
@@ -490,10 +493,10 @@
       const status = element('span', index === next ? 'Next' : '', 'workflow-task-next');
       item.setAttribute('aria-label', label + ', ' + (done ? 'completed' : index === next ? 'next task' : 'pending'));
       item.append(mark, taskAction(label, handler), status);
-      if (label === 'Verify the expanded workflow and business rules' && expandingWorkflow) {
+      if (index === 6 && expandingWorkflow) {
         item.append(element('span', 'Athena is drafting the expanded workflow…', 'triage-progress workflow-task-progress'));
       }
-      if (label === 'Verify the expanded workflow and business rules' && expansionStatus && !expandingWorkflow) {
+      if (index === 6 && expansionStatus && !expandingWorkflow) {
         item.append(element('span', expansionStatus, syncingWorkflowModels
           ? 'triage-progress workflow-task-progress' : 'workflow-task-progress'));
       }
@@ -511,11 +514,12 @@
 
   function renderMandatoryTasks(state) {
     const expansion = currentExpansion(state);
-    const ready = !!expansion?.verified;
-    const approved = acceptanceCriteriaApproved(state, expansion);
+    const ready=!!storiesOf(state).length || (enabled(state,'workflow') && !!expansion?.verified);
+    const approved=approvedCriteria(state);
     const impactApproved = impactAssessmentApproved(state);
     const tasks = [
       ['Review and approve acceptance criteria', () => {
+        if(storiesOf(state).length || !enabled(state,'workflow') || state.enabledModels) return goModel('criteria');
         if (!currentExpansion(state)?.criteria.length) {
           banner.textContent = 'Build the expanded workflow to draft acceptance criteria.';
           return;
@@ -845,13 +849,166 @@
     pendingArea.insertBefore(controls, diagram);
   }
 
+  const optionalModels={workflow:'Workflow',mockup:'Mockup',information:'Information',component:'Component',messaging:'Messaging',rules:'Business Rules',nfr:'Non-functional Requirements'};
+  const requiredModels={stories:'User Stories',criteria:'Acceptance Criteria'};
+  const defaults=Object.keys(optionalModels).filter(k=>k!=='nfr');
+  function enabled(state,key) {
+    return !(key in optionalModels) || (state.enabledModels ?? defaults).includes(key);
+  }
+  function pickerFor(models) {
+    const group=element('fieldset','','model-choice');
+    group.append(element('legend','Models for this use case'));
+    for(const [k,title] of Object.entries({...requiredModels,...optionalModels})) {
+      const label=element('label');
+      const box=element('input');
+      box.type='checkbox';box.value=k;box.disabled=k in requiredModels;
+      box.checked=box.disabled || models.includes(k);
+      label.append(box,' '+title+(box.disabled?' (required)':''));
+      group.append(label);
+    }
+    for(const label of ['Select all','Clear optional models']) {
+      const b=element('button',label);
+      b.type='button';
+      b.onclick=()=>group.querySelectorAll('input:enabled').forEach(box=>box.checked=label==='Select all');
+      group.append(b);
+    }
+    group.append(element('p','Impact Assessment is always available. Switching off a model preserves its saved work.'));
+    return group;
+  }
+  const readModels=group=>[...group.querySelectorAll('input:enabled:checked')].map(b=>b.value);
+  const newModels=pickerFor(defaults);
+  byId('new-problem-error').before(newModels);
+  const setType=()=>{newModels.hidden=byId('case-type').value!=='Functional';};
+  byId('case-type').addEventListener('change',setType);
+  function configure() {
+    const state=problemState();
+    const dialog=element('dialog','','uc-editor');
+    dialog.setAttribute('aria-label','Configure models');
+    document.body.append(dialog);
+    dialog.onclose=()=>dialog.remove();
+    const group=pickerFor(state.enabledModels ?? defaults);
+    const save=element('button','Save models','primary');
+    const cancel=element('button','Cancel');
+    cancel.onclick=()=>dialog.close();
+    save.onclick=()=>{
+      const enabledModels=readModels(group);
+      if(JSON.stringify(enabledModels)===JSON.stringify(state.enabledModels ?? defaults)) return dialog.close();
+      if(!saveProblem({...state,enabledModels,impactAssessment:{items:{},...state.impactAssessment,approved:false}})) return;
+      dialog.close();
+      if(!enabled(problemState(),relatedView)) relatedView='stories';
+      render();
+    };
+    dialog.append(element('h2','Configure models'),element('p',useCaseName(selectedProblem())),group,save,cancel);
+    dialog.showModal();
+  }
+  function storiesOf(state) {
+    return (state.manualStories || []).filter(s=>s.include!==false);
+  }
+  function storyText(s) {
+    return 'As the '+s.actor.replace(/^the\s+/i,'')+', I want '+s.need.replace(/[.,]$/,'')+', so that I '+s.benefit.replace(/^(so that )?I\s+/i,'');
+  }
+  function storyContext(state) {
+    return {stories:storiesOf(state).map(s=>({id:s.id,actor:s.actor,need:s.need,benefit:s.benefit,include:true})),
+      businessRules:enabled(state,'rules')?state.rulesText:undefined,
+      nonFunctionalRequirements:enabled(state,'nfr')?state.nfrText:undefined};
+  }
+  function storySource(state) {return JSON.stringify(storyContext(state));}
+  function liveCriteria(state) {
+    const c=state.storyCriteria;
+    return c && c.source===storySource(state)?c:null;
+  }
+  function approvedCriteria(state) {
+    return storiesOf(state).length ? !!liveCriteria(state)?.approved :
+      !state.enabledModels && acceptanceCriteriaApproved(state,currentExpansion(state));
+  }
+  function goModel(key) {relatedView=key;modelStatus='';render();}
+  function renderStoryArea(state) {
+    const stories=storiesOf(state);
+    pendingArea.append(element('h2',useCaseName(selectedProblem())),relatedModelLinks());
+    const panel=element('div','','rm functional-panel');
+    pendingArea.append(panel);
+    panel.append(element('h3',requiredModels[relatedView] || optionalModels[relatedView]));
+    if(relatedView==='stories') {
+      if(!stories.length) panel.append(element('p','Add your first User Story to describe who needs what and why.'));
+      for(const s of stories) {
+        const card=element('article','','tile');
+        card.append(element('strong',s.id),element('p',storyText(s)),taskAction('Edit story',()=>editManualStory(s)));
+        panel.append(card);
+      }
+      panel.append(taskAction('Add User Story',()=>editManualStory()));
+    } else if(relatedView==='criteria') {
+      if(!stories.length) {
+        panel.append(taskAction('Add User Story',()=>editManualStory()));
+        if(enabled(state,'workflow') && currentExpansion(state)) panel.append(acceptanceCriteriaReview(state,currentExpansion(state)));
+        return;
+      }
+      const context=storyContext(state);
+      const previous=state.storyCriteria;
+      if(previous && !liveCriteria(state)) panel.append(element('p','Requirements changed. Review the earlier criteria or generate a new draft.'));
+      const criteria=previous && {...previous,approved:liveCriteria(state)?.approved};
+      window.reportModels.acceptance(panel,{stories:context.stories,input:{...context,functional:true,useCase:useCaseName(selectedProblem()),questions:[]}},
+        {criteria,review:{}},({criteria})=>{
+          if(state!==problemState() || !saveProblem({...state,storyCriteria:{...criteria,source:storySource(state)},impactAssessment:{items:{},...state.impactAssessment,approved:false}})) return false;
+          render();return true;
+        },()=>accessField.value);
+    } else {
+      const key=relatedView+'Text';
+      const label=element('label','Enter one requirement per line');
+      const box=element('textarea');
+      box.rows=7;box.value=state[key] || '';
+      box.placeholder=relatedView==='nfr'?'Describe measurable performance, reliability or compatibility requirements.':'Describe constraints or decisions that apply to these stories.';
+      label.append(box);
+      const save=element('button','Save requirements','primary');
+      save.onclick=()=>{
+        if(saveProblem({...state,[key]:box.value.trim(),impactAssessment:{items:{},...state.impactAssessment,approved:false}})) {
+          render();banner.textContent='Requirements saved.';
+        }
+      };
+      panel.append(label,save);
+      if(relatedView==='rules' && enabled(state,'workflow')) for(const rule of currentExpansion(state)?.rules || []) panel.append(element('p',rule.statement));
+    }
+  }
+  function selectedTasks(state) {
+    const list=byId('workflow-task-list');
+    byId('workflow-tasks').hidden=false;
+    const tasks=[['stories','Create User Stories',storiesOf(state).length],['criteria','Review acceptance criteria',approvedCriteria(state)],
+      ...Object.entries(optionalModels).filter(([key])=>enabled(state,key)).map(([key,title])=>
+        [key,title,key==='workflow'?currentExpansion(state)?.verified:state[key+'Text'] || state[key+'Model'] || (key==='mockup' && state.mockupDraft)])];
+    list.replaceChildren(...tasks.map(([key,title,done])=>{
+      const row=element('li');
+      row.dataset.status=done?'done':key===relatedView?'next':'pending';
+      row.append(element('span',done?'✓':'●','workflow-task-mark'),taskAction(title,()=>goModel(key)));
+      return row;
+    }));
+  }
+
+  function exportScope(state) {
+    const out={...state};
+    for(const key of Object.keys(out)) {
+      if(!enabled(state,'workflow') && ['diagram','turns','expansion','workflowLayouts','triage','acceptanceReview','confirmedRevision','revision','evaluation','brief'].includes(key)) delete out[key];
+      for(const model of ['mockup',...modelViews]) if(!enabled(state,model) && key.startsWith(model)) delete out[key];
+    }
+    if(!enabled(state,'rules')) {
+      delete out.rulesText;
+      if(out.expansion) out.expansion={...out.expansion,rules:[]};
+    }
+    if(!enabled(state,'nfr')) delete out.nfrText;
+    if(out.expansion?.pendingRelatedModels) out.expansion={...out.expansion,pendingRelatedModels:out.expansion.pendingRelatedModels.filter(k=>enabled(state,k))};
+    delete out.impactAssessment;
+    if(out.storyCriteria && !liveCriteria(state)) delete out.storyCriteria;
+    if(out.storyCriteria) {
+      const {source,...criteria}=out.storyCriteria;
+      out.storyCriteria={...criteria,approved:liveCriteria(state)?.approved || null,stale:!liveCriteria(state)};
+    }
+    return out;
+  }
   function relatedModelLinks() {
     const nav = element('nav', '', 'related-model-links');
     nav.setAttribute('aria-label', 'Related use case models');
     for (const [view, label] of [
-      ['workflow', 'Workflow'], ['mockup', 'Mockup'], ['information', 'Information'],
-      ['component', 'Component'], ['messaging', 'Messaging'], ['impact', 'Impact Assessment']
+      ['workflow','Workflow'],...Object.entries(requiredModels),...Object.entries(optionalModels).slice(1),['impact','Impact Assessment']
     ]) {
+      if(!enabled(problemState(),view)) continue;
       const link = element('button', label);
       link.type = 'button';
       link.disabled = requesting;
@@ -865,19 +1022,25 @@
       });
       nav.append(link);
     }
+    const config=element('button','Configure models');
+    config.disabled=requesting;
+    config.onclick=configure;
+    nav.append(config);
     return nav;
   }
 
   function impactItems(state) {
-    const expansion = currentExpansion(state);
+    const expansion = enabled(state,'workflow')?currentExpansion(state):null;
     const workflow = expansion?.workflow ?? state.diagram;
     return [
       ['workflow', 'Workflow', workflow, expansion?.verified ? 'Verified expanded workflow' : 'Workflow draft'],
       ['mockup', 'Mockup', state.mockupDraft, 'Screen states'],
       ['information', 'Information', state.informationModel, 'Entities and relationships'],
       ['component', 'Component', state.componentModel, 'Responsibilities and dependencies'],
-      ['messaging', 'Messaging', state.messagingModel, 'Participants and message flows']
-    ].map(([key, title, model, description]) => ({
+      ['messaging', 'Messaging', state.messagingModel, 'Participants and message flows'],
+      ['rules','Business Rules',[state.rulesText,...(expansion?.rules || []).map(r=>r.statement)].filter(Boolean).join('\n'),'Business rules'],
+      ['nfr','Non-functional Requirements',state.nfrText,'Quality and performance requirements']
+    ].filter(([key])=>enabled(state,key) && (key!=='rules' || state.enabledModels || state.rulesText)).map(([key, title, model, description]) => ({
       key, title, model, description,
       source: model ? JSON.stringify(key === 'workflow' ? [workflowModelSource(model), description] : model) : ''
     }));
@@ -889,7 +1052,7 @@
   }
 
   function impactAssessmentApproved(state) {
-    return !!state.impactAssessment?.approved && impactItems(state).every(item => currentImpactDecision(state, item));
+    return approvedCriteria(state) && !!state.impactAssessment?.approved && impactItems(state).every(item => currentImpactDecision(state, item));
   }
 
   function renderImpactAssessment(state) {
@@ -903,20 +1066,31 @@
     pendingArea.append(heading, element('p', useCaseName(selectedProblem())), relatedModelLinks(),
       element('p', 'Review the saved models for this use case. Approve each one you need, or mark it Not applicable.'),
       list);
+    for(const [key,label,lines] of [
+      ['stories','User Stories',storiesOf(state).map(s=>s.id+' · '+storyText(s))],
+      ['criteria','Acceptance Criteria',liveCriteria(state)?.items.map(c=>c.id+' · '+c.title+' · '+c.then) || []]
+    ]) {
+      if(!state.enabledModels && !storiesOf(state).length) continue;
+      const row=element('section','','impact-checklist-item');
+      const preview=element('div',lines.join(' '),'impact-thumbnail story-sample');
+      const body=element('div');
+      body.append(taskAction(label,()=>goModel(key)),element('p',key==='criteria'?(approvedCriteria(state)?'Approved':'Review required'):lines.length+' included'));
+      row.append(preview,body);list.append(row);
+    }
     const approve = element('button', 'Approve impact assessment', 'primary');
     approve.type = 'button';
     function updateStatus() {
       const latest = problemState();
       const complete = items.every(item => currentImpactDecision(latest, item));
       const approved = impactAssessmentApproved(latest);
-      approve.disabled = requesting || !complete || approved;
-      message.textContent = approved ? 'Impact assessment approved.'
-        : complete ? 'Checklist complete. Ready to approve.' : 'Review all five checklist items to approve the assessment.';
+      approve.disabled = requesting || !complete || approved || !approvedCriteria(latest);
+      message.textContent = !approvedCriteria(latest)?'Review and approve acceptance criteria first.':approved ? 'Impact assessment approved.'
+        : complete ? 'Checklist complete. Ready to approve.' : 'Review the selected models to approve the assessment.';
     }
     for (const item of items) {
       const row = element('section', '', 'impact-checklist-item');
       const preview = element('div', '', 'impact-thumbnail');
-      preview.append(item.model ? impactThumbnail(item) : element('span', 'No saved model'));
+      preview.append(typeof item.model==='string'?element('small',item.model.slice(0,130)):item.model ? impactThumbnail(item) : element('span', 'No saved model'));
       const content = element('div');
       const open = taskAction(item.title, () => {
         relatedView = item.key;
@@ -963,8 +1137,8 @@
     }
     approve.addEventListener('click', () => {
       const latest = problemState();
-      if (requesting || !impactItems(latest).every(item => currentImpactDecision(latest, item))) return;
-      if (saveProblem({ ...latest, impactAssessment: { ...latest.impactAssessment, approved: true } })) {
+      if (requesting || !approvedCriteria(latest) || !impactItems(latest).every(item => currentImpactDecision(latest, item))) return;
+      if (saveProblem({ ...latest, impactAssessment: { items:{}, ...latest.impactAssessment, approved: true } })) {
         renderMandatoryTasks(problemState());
         updateStatus();
       } else {
@@ -976,15 +1150,16 @@
     const tickets = taskAction('Export work tickets', () => {
       const current = problemState();
       const item = selectedProblem();
-      const expansion = currentExpansion(current);
+      const expansion = enabled(current,'workflow')?currentExpansion(current):null;
       const reviews = expansion && current.acceptanceReview?.source === acceptanceReviewSource(expansion)
         ? current.acceptanceReview.decisions : [];
       window.workTickets({
         id:item.id, name:useCaseName(item), capability:assignedCapability(current)?.name,
-        approved:impactAssessmentApproved(current) && acceptanceCriteriaApproved(current,expansion),
-        stories:current.manualStories || [], brief:current.brief,
-        criteria:expansion?.criteria.filter(c=>!reviews.some(r=>r.scenarioId===c.scenarioId && r.status==='rejected')),
-        rules:expansion?.rules
+        approved:impactAssessmentApproved(current),
+        stories:storiesOf(current).map(s=>({...s,line:storyText(s)})), brief:enabled(current,'workflow')?current.brief:'',
+        nfr:enabled(current,'nfr')?current.nfrText:'',
+        criteria:liveCriteria(current)?.items ?? expansion?.criteria.filter(c=>!reviews.some(r=>r.scenarioId===c.scenarioId && r.status==='rejected')),
+        rules:enabled(current,'rules')?[...(expansion?.rules || []),...(current.rulesText || '').split('\n').filter(Boolean).map(statement=>({statement,scenarioId:'Use case'}))]:[]
       });
     });
     pendingArea.append(message, approve, exportButton, tickets);
@@ -998,7 +1173,8 @@
     const status = byId('handover-status');
     const download = byId('handover-download');
     const item = selectedProblem();
-    const expansion = currentExpansion(state);
+    const scoped=exportScope(state);
+    const expansion = enabled(state,'workflow') && currentExpansion(state) ? scoped.expansion : null;
     const assessment = impactItems(state).map(model => ({
       title: model.title, available: !!model.model, status: currentImpactDecision(state, model) ?? 'pending'
     }));
@@ -1014,8 +1190,8 @@
         const capability = assignedCapability(state);
         const payload = { useCase: { id: item.id, name, subtitle: item.name }, capability: capability ? {
           id: capability.id, name: capability.name, description: capability.description
-        } : null, state, expansion, assessment, impactApproved: impactAssessmentApproved(state),
-          acceptanceApproved: acceptanceCriteriaApproved(state, expansion) };
+        } : null, state:scoped, expansion, assessment, impactApproved: impactAssessmentApproved(state),
+          acceptanceApproved: approvedCriteria(state) };
         window.athenaHandover.download(payload, {
           workflow: (diagram, type) => handoverWorkflowSvg(diagram, state.workflowLayouts?.[type]),
           information: model => informationClassDiagram(model, 'information'),
@@ -1413,12 +1589,13 @@
       signal: AbortSignal.timeout(55000),
       headers: { 'Content-Type': 'application/json', 'X-Athena-Access-Code': accessField.value },
       body: JSON.stringify({ phase: view + '-model', message,
-        context: { useCase: useCaseName(selectedProblem()), brief: state.brief, evaluation: state.evaluation,
-          diagram: expansion?.workflow ?? state.diagram,
-          scenarios: state.triage?.scenarios.filter(item => item.disposition === 'retained') ?? [],
-          rules: expansion?.rules ?? [], currentModel: state[modelKey],
-          informationModel: view === 'information' ? undefined : state.informationModel,
-          componentModel: view === 'messaging' ? state.componentModel : undefined,
+        context: { useCase: useCaseName(selectedProblem()), brief: enabled(state,'workflow')?state.brief:'', evaluation: enabled(state,'workflow')?state.evaluation:undefined,
+          ...storyContext(state),criteria:liveCriteria(state)?.items,
+          diagram: enabled(state,'workflow')?expansion?.workflow ?? state.diagram:null,
+          scenarios: enabled(state,'workflow')?state.triage?.scenarios.filter(item => item.disposition === 'retained') ?? []:[],
+          rules: enabled(state,'workflow') && enabled(state,'rules')?expansion?.rules ?? []:[], currentModel: state[modelKey],
+          informationModel: !enabled(state,'information') || view === 'information' ? undefined : state.informationModel,
+          componentModel: enabled(state,'component') && view === 'messaging' ? state.componentModel : undefined,
           decisionAnswers: (state[answersKey] ?? []).map(({ question, answer }) => ({ question, answer })) } })
     });
     const model = await response.json().catch(() => null);
@@ -1436,8 +1613,9 @@
     const answersKey = view + 'Answers';
     const label = view + ' model';
     if (requesting || problemState() !== state) return;
-    if (!accessField.value || !state.diagram) {
-      modelStatus = !state.diagram ? 'Draft the use-case workflow before building this model.'
+    const evidence=storiesOf(state).length || (enabled(state,'workflow') && state.diagram);
+    if (!accessField.value || !evidence) {
+      modelStatus = !evidence ? 'Add a User Story or select a saved workflow first.'
         : 'Enter the AI access code under Project to build this model.';
       render();
       byId(view + '-title')?.focus();
@@ -1492,6 +1670,10 @@
         buildMockup(state);
       }
     }), element('span', state.mockupDraft ? '' : 'Next', 'workflow-task-next'));
+    if(!reference && !enabled(state,'workflow')) {
+      task.removeAttribute('data-status');
+      task.replaceChildren(element('span'),upload,element('span','Optional'));
+    }
     const tasks = [task, build];
     if (state.mockupDraft) {
       const rebuild = element('li');
@@ -1499,7 +1681,7 @@
       tasks.push(rebuild);
     }
     byId('workflow-task-list').replaceChildren(...tasks);
-    byId('workflow-edit-controls').append(taskAction('Back to workflow', () => selectProblem(selectedProblem().id)), file);
+    byId('workflow-edit-controls').append(taskAction(enabled(state,'workflow')?'Back to workflow':'Back to User Stories', () => goModel(enabled(state,'workflow')?'workflow':'stories')), file);
 
     const title = element('h2', 'Mockups');
     title.id = 'mockups-title';
@@ -1520,12 +1702,13 @@
       pendingArea.append(element('p', 'Upload a screenshot of the screen you’re changing or an existing screen whose style you want to follow.'));
     }
     const isVoucherUseCase = useCaseName(selectedProblem()) === 'Redeem Voucher';
-    if (isVoucherUseCase) {
+    if(storiesOf(state).length) scope.append(element('p','Based on '+storiesOf(state).map(s=>s.id).join(', ')));
+    if (isVoucherUseCase && enabled(state,'workflow')) {
       scope.append(element('p', 'Proposed screen: the waiter’s bill or payment screen.'),
         element('p', 'Start with voucher entry and a valid voucher showing the discount and revised total before payment.'));
     }
     const scenarios = state.triage?.scenarios.filter(item => item.disposition === 'retained') ?? [];
-    if (state.triage?.confirmed && scenarios.length) {
+    if (enabled(state,'workflow') && state.triage?.confirmed && scenarios.length) {
       scope.append(element('h3', 'Approved scenarios to consider'));
       const list = element('ul');
       for (const scenario of scenarios) list.append(element('li', scenario.id + ' · ' + scenario.title));
@@ -1562,10 +1745,11 @@
       signal: AbortSignal.timeout(55000),
       headers: { 'Content-Type': 'application/json', 'X-Athena-Access-Code': accessField.value },
       body: JSON.stringify({ phase: 'mockup', message,
-        context: { useCase: useCaseName(selectedProblem()), brief: state.brief,
-          diagram: expansion?.workflow ?? state.diagram,
-          scenarios: state.triage?.scenarios.filter(item => item.disposition === 'retained') ?? [],
-          rules: expansion?.rules ?? [], currentMockup: state.mockupDraft, styleReference: state.mockupStyleReference?.dataUrl } })
+        context: { useCase: useCaseName(selectedProblem()), brief: enabled(state,'workflow')?state.brief:'',
+          ...storyContext(state),criteria:liveCriteria(state)?.items,
+          diagram: enabled(state,'workflow')?expansion?.workflow ?? state.diagram:null,
+          scenarios: enabled(state,'workflow')?state.triage?.scenarios.filter(item => item.disposition === 'retained') ?? []:[],
+          rules: enabled(state,'workflow') && enabled(state,'rules')?expansion?.rules ?? []:[], currentMockup: state.mockupDraft, styleReference: state.mockupStyleReference?.dataUrl } })
     });
     const mockupDraft = await response.json().catch(() => null);
     if (!response.ok || !mockupDraft?.states?.length) {
@@ -1576,6 +1760,10 @@
 
   async function buildMockup(state) {
     if (requesting || problemState() !== state) return;
+    if(!enabled(state,'workflow') && !storiesOf(state).length) {
+      styleReferenceMessage='Add a User Story before building a mockup.';
+      render();return;
+    }
     if (!accessField.value) {
       styleReferenceMessage = 'Enter the AI access code under Project to build the mockup.';
       render();
@@ -1834,7 +2022,7 @@
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Athena-Access-Code': accessField.value },
         body: JSON.stringify({ phase: 'expanded-workflow', message: 'Draft the expanded workflow and business rules.',
-          context: { diagram: state.diagram, revision: state.revision, confirmedRevision: state.confirmedRevision,
+          context: { diagram: state.diagram, revision: state.revision, confirmedRevision: state.confirmedRevision,includeRules:enabled(state,'rules'),
             brief: state.brief, evaluation: state.evaluation, scenarios,
             openDecisions: existing?.workflow.openDecisions ?? [],
             decisionAnswers: existing?.decisionAnswers ?? [] } })
@@ -1853,7 +2041,7 @@
       const previousWorkflow = state.expansion?.workflow;
       const pendingRelatedModels = previousWorkflow && workflowModelSource(previousWorkflow) !== workflowModelSource(workflow)
         ? existingWorkflowModels(state) : state.expansion?.pendingRelatedModels;
-      const expansion = { ...result, workflow, decisionAnswers, source: JSON.stringify(triage),
+      const expansion = { ...result, rules:enabled(state,'rules')?result.rules:state.expansion?.rules || [], workflow, decisionAnswers, source: JSON.stringify(triage),
         updatedAt: new Date().toISOString(), diagramChanged, pendingRelatedModels,
         verified: !result.workflowKept && !pending && !openDecisions.length };
       const blueSkyLayout = state.workflowLayouts?.blueSky;
@@ -1882,7 +2070,7 @@
   }
 
   function existingWorkflowModels(state) {
-    return [...modelViews, 'mockup'].filter(view => view === 'mockup' ? state.mockupDraft : state[view + 'Model']);
+    return [...modelViews, 'mockup'].filter(view=>enabled(state,view)).filter(view => view === 'mockup' ? state.mockupDraft : state[view + 'Model']);
   }
 
   async function syncWorkflowModels(state) {
@@ -1898,6 +2086,7 @@
     let view;
     try {
       for (view of expansion.pendingRelatedModels) {
+        if(!enabled(state,view)) continue;
         const latest = problemState();
         const current = currentExpansion(latest);
         expansionStatus = 'Updating ' + (modelTitles[view] ?? 'Mockup') + ' from the confirmed workflow…';
@@ -1955,6 +2144,7 @@
         'BR-' + String(index + 1).padStart(2, '0') + ' · ' + item.statement + ' (' + item.scenarioId + ' · ' + item.source + ')')]
     ];
     for (const [title, entries] of groups) {
+      if(title==='Business rules' && !enabled(state,'rules')) continue;
       const group = element('details');
       group.append(element('summary', title));
       const list = element('ul');
@@ -3193,6 +3383,8 @@
     const state = problemState();
     const isUseCaseDiagram = activeArea === 'problem' && showUseCaseDiagram;
     const hasDetail = activeArea === 'problem' && !isUseCaseDiagram;
+    if(hasDetail && !enabled(state,relatedView)) relatedView='stories';
+    const extra=hasDetail && ['stories','criteria','rules','nfr'].includes(relatedView);
     const isMockups = hasDetail && relatedView === 'mockup';
     const isRelatedModel = hasDetail && modelViews.includes(relatedView);
     const specialist = hasDetail && ['Reporting', 'Non-functional'].includes(selectedProblem()?.type);
@@ -3231,6 +3423,7 @@
       if (activeArea==='dashboard') dashboard();
       else if (isUseCaseDiagram) renderUseCaseDiagram();
       else if (specialist) specialistView(selectedProblem());
+      else if(extra) renderStoryArea(state);
       else if (isMockups) renderMockups(state);
       else if (isRelatedModel) renderRelatedModel(state, relatedView);
       else if (hasDetail && relatedView === 'impact') renderImpactAssessment(state);
@@ -3238,6 +3431,7 @@
         const label = areaButtons.find(button => button.dataset.area === activeArea)?.textContent;
         pendingArea.append(element('h2', label), element('p', 'This area is not available yet.'));
       }
+      if(hasDetail && !specialist && (extra || relatedView==='impact')) selectedTasks(state);
       return true;
     }
     intake.textContent = question;
@@ -3465,6 +3659,11 @@
       typeof turn?.speaker === 'string' && typeof turn.message === 'string'))) {
       throw new Error('The saved workflow conversation is invalid.');
     }
+    if(state.enabledModels!==undefined && (!Array.isArray(state.enabledModels) ||
+        !state.enabledModels.every(k=>Object.hasOwn(optionalModels,k)))) throw Error('Invalid model selection.');
+    if(state.storyCriteria && (!Array.isArray(state.storyCriteria.items) || !state.storyCriteria.items.length ||
+        !state.storyCriteria.items.every(c=>Array.isArray(c?.storyIds) && ['given','when','then'].every(k=>typeof c[k]==='string'))))
+      throw Error('Invalid story acceptance criteria.');
     if (state.diagram !== null) validateDiagram(state.diagram);
     if (state.capabilityAssignment !== undefined && (!state.capabilityAssignment ||
         typeof state.capabilityAssignment.id !== 'string' || typeof state.capabilityAssignment.confirmed !== 'boolean')) {
@@ -3572,6 +3771,8 @@
     const parent = diagramParent();
     byId('case-type').value = /reporting|monitor.*report/i.test(parent?.name || '') ? 'Reporting' : 'Functional';
     byId('new-problem-heading').textContent = parent ? 'New use case under ' + parent.name : 'New use case';
+    newModels.querySelectorAll('input:enabled').forEach(box=>box.checked=defaults.includes(box.value));
+    setType();
     nameDialog.showModal();
     nameInput.focus();
   });
@@ -3587,6 +3788,7 @@
     const id = crypto.randomUUID();
     const state = { ...emptyProblem, turns: [] };
     const parent = diagramParent();
+    if(byId('case-type').value==='Functional') state.enabledModels=readModels(newModels);
     if (parent) state.capabilityAssignment = { id: parent.id, confirmed: true };
     if (!saveItems([...items, { id, name, type: byId('case-type').value, state }], id)) {
       nameError.textContent = 'Athena could not save the new problem situation.';

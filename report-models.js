@@ -372,7 +372,7 @@
       feedback.textContent='Drafting the goal and priority scenarios…';
       try {
         const response=await fetch('/api/diagnostic',{method:'POST',headers:{'Content-Type':'application/json','X-Athena-Access-Code':code()},
-          body:JSON.stringify({phase:'report-criteria',message:'Draft reporting acceptance criteria.',context:{
+          body:JSON.stringify({phase:draft.input.functional?'story-criteria':'report-criteria',message:draft.input.functional?'Draft functional acceptance criteria.':'Draft reporting acceptance criteria.',context:{
             ...draft.input,questions:draft.input.questions.filter(q=>stories.some(s=>s.sources.includes(q.id))),stories,
             proposedOutputs:m.review.info==='Not applicable'?[]:m.info?.outputs || []
           }})});
@@ -673,5 +673,5 @@
     }
     return true;
   }
-  window.reportModels={mount,progress};
+  window.reportModels={mount,progress,acceptance};
 })();
