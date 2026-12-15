@@ -150,11 +150,26 @@ body:has(.project-items:not([hidden])) .shell{min-height:calc(100vh - 162px)}
 .expansion-decisions textarea{max-width:52rem}
 .expansion-decisions [role=status]{margin-top:8px}
 .workflow-expansion-status{padding:0 24px 14px;color:#18553b;font-weight:600}
-.use-case-diagram{text-align:center;padding:24px 0}
-.use-case-diagram>p{margin-top:18px}
-.use-case-nodes{display:flex;justify-content:center;flex-wrap:wrap;gap:20px;margin:0;padding:0;list-style:none}
-.linked-use-cases::before{content:"";width:100%;height:24px;background:linear-gradient(#8da0bc,#8da0bc) center/1px 100% no-repeat}
-.linked-use-cases{row-gap:0}
+.use-case-diagram{overflow:auto;text-align:left;padding:16px 0}
+.uc-board{position:relative;display:grid;grid-template-columns:32% 1fr;color:#172239}
+.uc-board>svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.uc-actors,.uc-cases{display:flex;flex-direction:column;justify-content:space-around;gap:32px;padding-block:30px}
+.uc-actors{width:54%;text-align:center;overflow-wrap:anywhere}
+.uc-person svg{display:block;margin:0 auto 8px}
+.uc-boundary{border:1.5px solid #57728e;background:#f9fbff;padding:15px 0;position:relative;display:flex}
+.uc-boundary>strong{position:absolute;left:16px;top:12px;color:#25456b}
+.uc-cases{width:100%;padding-left:12%;align-items:center}
+.uc-entry{width:min(320px,100%);text-align:center;overflow-wrap:anywhere}
+.uc-entry .use-case-node{width:100%;padding:20px 14%;min-height:76px;overflow-wrap:anywhere}
+.uc-meta{display:flex;justify-content:center;align-items:center;gap:8px;flex-wrap:wrap;margin-top:7px}
+.uc-meta .uc-edit{color:#593596;background:none;text-decoration:underline;border:none;padding:4px;font-size:13px}
+.uc-editor{border:0;border-radius:14px;padding:24px;color:#172239;width:min(530px,94vw);max-height:88vh}
+.uc-editor::backdrop{background:#17223988}
+.uc-editor label{display:block;margin:14px 0}
+.uc-editor textarea{width:100%;display:block;padding:8px;margin-top:6px}
+.uc-editor textarea:read-only{background:#eef2fa}
+.uc-editor .uc-relation{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.uc-editor select{padding:8px}
 .use-case-node{border:1px solid #7155a8;border-radius:50%;background:#f1ebff;color:#251948;font-weight:650;min-width:148px;padding:18px 24px}
 .use-case-subtitle{margin:4px 0 10px;font-size:16px;font-weight:600}
 #mockups-title+p{font-weight:600;margin-bottom:12px}
@@ -572,7 +587,7 @@ render();
 <script src="work-tickets.js?v=handover2"></script>
 <script src="report-models.js?v=handover2"></script>
 <script src="reporting.js?v=prompt1"></script>
-<script src="workflow-discovery.js?v=handover2"></script>
+<script src="workflow-discovery.js?v=uml1"></script>
 <script src="handover.js?v=models1"></script>
 
 </body>

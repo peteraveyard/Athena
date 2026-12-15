@@ -639,6 +639,165 @@
     byId('use-case-diagram-title').focus();
   }
 
+  function rolesFor(item,automatic=false) {
+    const state=item.state;
+    const roles=!automatic && item.uml?.roles || [
+      ...(state.reporting?.actors || '').split(/[\n,;]+/),
+      ...allStories(item).filter(s=>s.include!==false).map(s=>s.actor)
+    ];
+    return [...new Set(roles.filter(Boolean).map(r=>r.trim().replace(/\s+/g,' ')).filter(Boolean))];
+  }
+
+  function editAssociations(item) {
+    const dialog=element('dialog','','uc-editor');
+    document.body.append(dialog);
+    dialog.onclose=()=>dialog.remove();
+    dialog.setAttribute('aria-label','Edit actors and relationships');
+    const form=element('form');
+    dialog.append(form);
+    const label=element('label','Actors · one role per line');
+    const input=element('textarea');
+    input.rows=4;
+    input.placeholder='Restaurant Manager';
+    label.append(input);
+    const auto=element('input');
+    auto.type='checkbox';
+    auto.checked=!item.uml?.roles;
+    const automatic=element('label');
+    automatic.append(auto,' Use actors from reporting and included User Stories');
+    input.value=rolesFor(item).join('\n');
+    input.readOnly=auto.checked;
+    auto.onchange=()=>{
+      input.readOnly=auto.checked;
+      if(auto.checked) input.value=rolesFor(item,true).join('\n');
+      else input.focus();
+    };
+    form.append(element('h2',useCaseName(item)),automatic,label,element('h3','Relationships from this use case'),
+      element('p','Include when this use case always uses another. Extend when this use case adds optional behaviour to another. Cross-capability links appear in the full diagram.'));
+    const fields=[];
+    for(const target of problemItems().filter(t=>t.id!==item.id)) {
+      const row=element('label',useCaseName(target),'uc-relation');
+      const select=element('select');
+      for(const [value,text] of [['','None'],['include','«include»'],['extend','«extend»']]) select.add(new Option(text,value));
+      select.value=item.uml?.links?.find(l=>l.id===target.id)?.kind || '';
+      fields.push({id:target.id,select});
+      row.append(select);
+      form.append(row);
+    }
+    if(!fields.length) form.append(element('p','Add a second use case to define a relationship.'));
+    const controls=element('div','','actions');
+    const cancel=element('button','Cancel');
+    cancel.type='button';
+    cancel.onclick=()=>dialog.close();
+    controls.append(element('button','Save relationships','primary'),cancel);
+    const error=element('p');
+    error.setAttribute('role','alert');
+    form.append(error,controls);
+    form.onsubmit=e=>{
+      e.preventDefault();
+      const links=fields.filter(f=>f.select.value).map(f=>({id:f.id,kind:f.select.value}));
+      const roles=auto.checked?null:input.value.split(/[\n,;]+/).map(r=>r.trim()).filter(Boolean);
+      const items=problemItems().map(t=>t.id===item.id?{...t,uml:{roles,links}}:t);
+      if(!saveItems(items,selectedProblem().id)){error.textContent='Unable to save relationships.';return;}
+      dialog.close();
+      render();
+    };
+    dialog.showModal();
+  }
+
+  function drawUseCases(diagram,items,capability) {
+    const actors=new Map(),nodes=new Map(),links=[];
+    const board=element('div','','uc-board');
+    const people=element('div','','uc-actors');
+    const boundary=element('div','','uc-boundary');
+    const cases=element('div','','uc-cases');
+    const lines=svgElement('svg',{'aria-hidden':'true'});
+    board.append(people,boundary,lines);
+    boundary.append(element('strong',capability?.name || activeProject().name),cases);
+    diagram.append(board);
+    for(const item of items) {
+      const roles=rolesFor(item);
+      const row=element('div','','uc-entry');
+      const open=element('button',useCaseName(item),'use-case-node');
+      open.onclick=()=>selectProblem(item.id);
+      const edit=element('button',roles.length?'Edit relationships':'Add actor','uc-edit');
+      edit.setAttribute('aria-label',edit.textContent+' for '+useCaseName(item));
+      edit.onclick=()=>editAssociations(item);
+      const meta=element('div','','uc-meta');
+      meta.append(badge(delivery(item).status),edit);
+      row.append(open,meta);
+      cases.append(row);
+      nodes.set(item.id,open);
+      const descriptions=[];
+      for(const link of item.uml?.links || []) {
+        const target=problemItems().find(t=>t.id===link.id);
+        if(!target || !['include','extend'].includes(link.kind)) continue;
+        descriptions.push('«'+link.kind+'» '+useCaseName(target));
+        if(items.some(t=>t.id===target.id)) links.push({...link,from:item.id});
+        else row.append(element('small','«'+link.kind+'» '+useCaseName(target)+' (outside scope)'));
+      }
+      open.setAttribute('aria-description',['Actors '+(roles.join(', ') || 'unassigned'),...descriptions].join('. '));
+      for(const role of roles) {
+        const key=role.toLowerCase();
+        if(!actors.has(key)) {
+          const person=element('div','','uc-person');
+          const icon=svgElement('svg',{width:54,height:70,viewBox:'0 0 54 70',fill:'none',stroke:'#284563','stroke-width':3,'stroke-linecap':'round'});
+          icon.append(svgElement('circle',{cx:27,cy:11,r:9}),svgElement('path',{d:'M27 20V44 M8 29H46 M11 66L27 44L43 66'}));
+          person.append(icon,element('strong',role));
+          people.append(person);
+          actors.set(key,{icon,targets:new Set()});
+        }
+        actors.get(key).targets.add(open);
+      }
+    }
+    if(!actors.size) people.append(element('p','Choose Add actor to connect a role to a use case.'));
+    const ports=new Map();
+    for(const [id,node] of nodes) {
+      const edges=links.filter(l=>l.from===id || l.id===id);
+      ports.set(id,edges);
+      node.style.minHeight=Math.max(76,edges.length*36+18)+'px';
+    }
+    const space=links.length?115+links.length*22:24;
+    board.style.minWidth=(620+space)+'px';
+    cases.style.paddingRight=space+'px';
+    function connect() {
+      const origin=board.getBoundingClientRect();
+      const point=(el,right)=>{
+        const r=el.getBoundingClientRect();
+        return [(right?r.right:r.left)-origin.left,r.top+r.height/2-origin.top];
+      };
+      lines.replaceChildren();
+      for(const {icon,targets} of actors.values()) {
+        const [x1,y1]=point(icon,true);
+        for(const target of targets) {
+          const [x2,y2]=point(target,false);
+          lines.append(svgElement('line',{x1,y1,x2,y2,stroke:'#506988','stroke-width':1.6}));
+        }
+      }
+      function port(id,edge) {
+        const edges=ports.get(id),node=nodes.get(id);
+        const offset=(edges.indexOf(edge)-(edges.length-1)/2)*24;
+        const [x,y]=point(node,true);
+        const inset=node.offsetWidth/2*(1-Math.sqrt(1-(2*offset/node.offsetHeight)**2));
+        return [x-inset,y+offset,x];
+      }
+      links.forEach((edge,i)=>{
+        const {from,id,kind}=edge;
+        const [a,b,right]=port(from,edge),[x,y]=port(id,edge);
+        const lane=right+98+i*22;
+        const path=svgElement('path',{d:'M'+a+' '+b+' H'+lane+' V'+y+' H'+x,stroke:'#5c418c','stroke-dasharray':'6 4',fill:'none','stroke-width':1.6});
+        const head=svgElement('path',{d:'M'+(x+10)+' '+(y-5)+' L'+x+' '+y+' l10 5',stroke:'#5c418c',fill:'none','stroke-width':2});
+        const text=svgElement('text',{x:right+9,y:b-6,fill:'#532b86','font-size':14});
+        text.textContent='«'+kind+'»';
+        lines.append(path,head,text);
+      });
+    }
+    resize=new ResizeObserver(connect);
+    resize.observe(board);
+    resize.observe(cases);
+    resize.observe(people);
+  }
+
   function renderUseCaseDiagram() {
     const capability = diagramParent();
     const items = visibleCases();
@@ -647,18 +806,8 @@
     heading.tabIndex = -1;
     pendingArea.append(heading);
     const diagram = element('div', '', 'use-case-diagram');
-    if (capability) diagram.append(element('div', capability.name, 'root'));
     if (items.length) {
-      const cases = element('ul', '', capability ? 'use-case-nodes linked-use-cases' : 'use-case-nodes');
-      for (const item of items) {
-        const row = element('li');
-        const open = element('button', useCaseName(item), 'use-case-node');
-        open.type = 'button';
-        open.addEventListener('click', () => selectProblem(item.id));
-        row.append(open,badge(delivery(item).status));
-        cases.append(row);
-      }
-      diagram.append(cases);
+      drawUseCases(diagram,items,capability);
     } else {
       diagram.append(element('p', capability ? 'No use cases are linked to this capability yet.' : 'No use cases yet.'));
     }
@@ -3022,7 +3171,8 @@
     if (!item || requesting || showUseCaseDiagram || activeArea !== 'problem') return;
     const parent = assignedCapability(item.state);
     if (!confirm('Delete “' + useCaseName(item) + '” and its saved work from ' + activeProject().name + '? This cannot be undone.')) return;
-    const remaining = problemItems().filter(other => other.id !== item.id);
+    const remaining = problemItems().filter(other => other.id !== item.id).map(other =>
+      other.uml ? {...other,uml:{...other.uml,links:other.uml.links.filter(l=>l.id!==item.id)}} : other);
     if (!saveItems(remaining, remaining[0]?.id ?? null)) return;
     promptField.value = '';
     useCaseCapabilityId = parent?.id ?? null;
@@ -3385,7 +3535,13 @@
         new Set(items.map(item => item.id)).size !== items.length) {
       throw new Error('The saved problem situation list is invalid.');
     }
-    for (const item of items) validateSaved(item.state);
+    for (const item of items) {
+      if(item.uml && (!Array.isArray(item.uml.links) ||
+        !item.uml.links.every(l=>typeof l?.id==='string' && l.id!==item.id && ['include','extend'].includes(l.kind)) ||
+        (item.uml.roles!=null && (!Array.isArray(item.uml.roles) || !item.uml.roles.every(role=>typeof role==='string')))))
+        throw Error('Invalid use case relationships.');
+      validateSaved(item.state);
+    }
   }
 
   function selectProblem(id) {
