@@ -1855,7 +1855,7 @@
       preview.disabled=requesting;
       preview.onclick=()=>{
         if(reference) return buildMockup(state);
-        const mockupDraft={title:'Spectrum analyser',spectrum:{},states:[{title:'Mix and reference',rows:[],scenarioIds:[]}]};
+        const mockupDraft={title:'Spectrum analyser',spectrum:{},states:analyserStates([])};
         if(saveProblem({...state,mockupDraft,impactAssessment:{items:{},...state.impactAssessment,approved:false}})) render();
       };
       pendingArea.append(preview,element('p',reference?'Use your guide for the plot and trace colours. Values are illustrative.':'Preview sample curves or upload a style guide first.'));
@@ -1916,6 +1916,7 @@
       body: JSON.stringify({ phase: 'mockup', message,
         context: { spectrumLayout:needsSpectrum(state) || !!state.mockupDraft?.spectrum, useCase: useCaseName(selectedProblem()), brief: enabled(state,'workflow')?state.brief:'',
           ...storyContext(state),criteria:liveCriteria(state)?.items,
+          workflowCriteria:enabled(state,'workflow')?expansion?.criteria:undefined,
           diagram: enabled(state,'workflow')?expansion?.workflow ?? state.diagram:null,
           scenarios: enabled(state,'workflow')?state.triage?.scenarios.filter(item => item.disposition === 'retained') ?? []:[],
           rules: enabled(state,'workflow') && enabled(state,'rules')?expansion?.rules ?? []:[], currentMockup: state.mockupDraft, styleReference: state.mockupStyleReference?.dataUrl } })
@@ -1926,7 +1927,7 @@
     }
     if(needsSpectrum(state) || state.mockupDraft?.spectrum) {
       mockupDraft.spectrum=state.mockupStyleReference ? (mockupDraft.spectrum || {plot:mockupDraft.style?.panel,mix:mockupDraft.accent}) : {};
-      mockupDraft.states=mockupDraft.states.slice(0,1);
+      mockupDraft.states=analyserStates(mockupDraft.states);
     }
     return mockupDraft;
   }
@@ -1949,7 +1950,7 @@
     byId('mockups-title').scrollIntoView({ block: 'start' });
     try {
       const mockupDraft = await requestMockup(state, expansion, 'Build a draft mockup with selectable screen states.');
-      if (!saveProblem({ ...state, mockupDraft })) throw new Error('Athena could not save the draft mockup.');
+      if (problemState() !== state || !saveProblem({ ...state, mockupDraft, impactAssessment:{items:{},...state.impactAssessment,approved:false} })) throw new Error('Athena could not save the draft mockup.');
       styleReferenceMessage = 'Draft mockup saved with this use case.';
     } catch (error) {
       styleReferenceMessage = error.message;
@@ -1960,6 +1961,16 @@
     }
   }
 
+  function analyserStates(states) {
+    const empty = {rows:[],scenarioIds:[]};
+    const setup = states.length > 1 ? states[0] : empty;
+    const result = states.length > 1 ? states[1] : states[0] ?? empty;
+    return [
+      {...setup,title:'Load tracks',primaryAction:'Load tracks'},
+      {...result,title:'Analysed comparison'}
+    ];
+  }
+
   function needsSpectrum(state) {
     const text=[useCaseName(selectedProblem()),...storiesOf(state).map(storyText),
       ...decisions(state).map(q=>q.answer)].join(' ');
@@ -1968,7 +1979,7 @@
   }
 
   // Illustrative spectrum only. Crest factor is a broadband, time-domain value.
-  function spectrum(draft) {
+  function spectrum(draft, setup=false) {
     const theme=draft.spectrum || {};
     const hex=(value,fallback)=>/^#[a-f\d]{6}$/i.test(value)?value:fallback;
     const bg=hex(theme.plot,'#0b131e');
@@ -2000,6 +2011,25 @@
     const y=db=>154-db*5;
     add('rect',{width:1000,height:540,fill:bg,rx:draft.style?.corners==='square'?0:14});
     text(30,39,'Spectrum analyser',24,ink,'start',700);
+    if(setup) {
+      svg.setAttribute('aria-label','Empty DAW track lanes for reference and mix. Load tracks.');
+      text(968,37,'AWAITING TRACKS',13,ink,'end',650,.8);
+      line(30,56,970,56,.2);
+      text(32,98,'DAW TRACKS',14,ink,'start',700);
+      ['Reference','Mix'].forEach((name,i)=>{
+        const top=122+i*142, colour=i?mix:reference;
+        add('rect',{x:32,y:top,width:936,height:124,rx:8,fill:colour,'fill-opacity':.055,stroke:colour,'stroke-opacity':.45});
+        add('rect',{x:32,y:top,width:5,height:124,rx:2,fill:colour});
+        text(56,top+59,name,21,colour,'start',700);
+        text(56,top+83,'No track loaded',14,ink,'start',500,.8);
+        line(247,top,247,top+124,.25);
+        for(let j=1;j<12;j++) line(247+j*60,top,247+j*60,top+124,.07);
+        line(248,top+62,966,top+62,.28,colour,{'stroke-dasharray':'6 6'});
+      });
+      add('rect',{x:393,y:434,width:214,height:58,rx:8,fill:mix});
+      text(500,470,'Load tracks',21,bg,'middle',750);
+      return svg;
+    }
     text(967,37,'ILLUSTRATIVE DATA',12,ink,'end',650,.75);
     line(30,56,970,56,.2);
     text(32,85,'CREST FACTOR',13,ink,'start',700);
@@ -2053,7 +2083,17 @@
     title.tabIndex = -1;
     if(draft.spectrum) {
       section.style.maxWidth='1120px';
-      section.append(title,spectrum(draft));
+      section.append(title);
+      const screens=analyserStates(draft.states);
+      screens.forEach((screen,i)=>{
+        section.append(element('h4',(i+1)+' · '+screen.title),spectrum(draft,i===0));
+        if(screen.feedback) section.append(element('p',screen.feedback));
+        const rows=[...screen.rows];
+        if(screen.fieldLabel) rows.push({label:screen.fieldLabel,value:screen.fieldValue});
+        if(i && screen.primaryAction) rows.push({label:screen.primaryAction,value:''});
+        for(const row of rows) section.append(element('div',[row.label,row.value].filter(Boolean).join(' · ')));
+        if(screen.scenarioIds?.length) section.append(element('small',screen.scenarioIds.join(' · ')));
+      });
       if(draft.style?.cues?.length) section.append(element('p',draft.style.cues.join(' ')));
       if(draft.openQuestion) section.append(element('p',draft.openQuestion));
       return section;
