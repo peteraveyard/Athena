@@ -548,6 +548,27 @@ import { workflowIssue } from './workflow-integrity.js';
     ].some(pattern => pattern.test(words));
   }
 
+  const triageOffer = 'Next is Scenario Triage. I’ll draft the scenarios from your confirmed workflow, including what can go wrong. Select Start Scenario Triage or reply “Go ahead”.';
+
+  // Only an explicit request or acceptance of our own offer can start triage.
+  // Do not turn a policy question, correction or general “yes” into a command.
+  function requestsTriage(message, state) {
+    const reply = decisionKey(message.replace(/[’']/g, ''));
+    const last = state.turns?.at(-1);
+    const offered = last?.speaker === 'Athena' && (last.message === triageOffer ||
+      (last.message.includes('Start Scenario Triage') && !last.message.includes('?') && !state.triage && canStartTriage(state)));
+    if (offered &&
+        /^(?:(?:yes|ok|okay|sure|please) )?(?:yes|ok|okay|sure|go ahead|please do|proceed|start|continue|do it|lets go|lets do it|lets start)(?: please| now)?$/.test(reply)) return true;
+    const words = reply
+      .replace(/^(?:(?:ok|okay|yes|right|great|thanks|athena|please|now|so|then) +)*/, '')
+      .replace(/^(?:can|could|would|will|shall) (?:you|we) (?:please )?/, '')
+      .replace(/^(?:lets|let us|we can|i want to|i would like to|id like to|im|i am|we are|were) /, '')
+      .replace(/(?: please| now| for me| for us| for this (?:workflow|use case))+$/, '');
+    return /^(?:(?:start|begin|run|do|perform|carry out|proceed (?:with|to)|move (?:on )?to|go (?:ahead with|to)|continue (?:with|to)|ready (?:for|to start)) (?:the )?)?(?:scenario triage|scenario review)$/.test(words) ||
+      /^(?:generate|suggest|draft|identify|propose|show|list|give|create|produce|come up with) (?:me |us )?(?:(?:the|a|an|initial|possible|candidate|list of|set of|some|first|draft|potential|all|relevant|alternative|exception) )*(?:scenarios|scenario list|scenario backlog|exceptions|alternative paths)$/.test(words) ||
+      /^(?:what|which) (?:other |possible )?(?:scenarios|exceptions) (?:are there|should (?:we|i) (?:review|consider|test|include)|can you (?:suggest|identify))$/.test(words);
+  }
+
   function discoveryGuide(state) {
     const focus = id => () => byId(id)?.focus();
     const guide = (stage, reply, label, run) => ({ stage, reply, label, run });
@@ -564,7 +585,7 @@ import { workflowIssue } from './workflow-integrity.js';
       'The next stage is Scenario Triage. Your Blue-Sky workflow is confirmed. First, link this use case to the capability that owns it. Select Assign to a capability, then return to this use case to start Scenario Triage.',
       'Assign to a capability', () => startCapabilityAssignment(state));
     if (!state.triage) return guide('triage',
-      'Next is Scenario Triage. We’ll use your confirmed Blue-Sky workflow to identify alternatives, exceptions and boundary cases. Select Start Scenario Triage and I’ll propose a list for you to review. You decide which scenarios to keep and which rules apply.',
+      triageOffer,
       'Start Scenario Triage', () => openTriage(state));
     if (state.triage.workflowRevision !== state.revision) return guide('refresh',
       'Scenario Triage was based on an earlier workflow. Refresh the scenario backlog against the newly confirmed revision and check the previous decisions.',
@@ -591,7 +612,7 @@ import { workflowIssue } from './workflow-integrity.js';
     host.replaceChildren();
     if (!state.diagram || requesting) return;
     const next = discoveryGuide(state);
-    if (!next.run || (!workflowReady(state) && !asksForNextStep(state.turns?.at(-2)?.message || ''))) return;
+    if (!next.run || (!workflowReady(state) && state.turns?.at(-1)?.message !== next.reply)) return;
     const action = element('button', next.label, 'primary');
     action.type = 'button';
     action.addEventListener('click', () => {
@@ -2972,31 +2993,44 @@ import { workflowIssue } from './workflow-integrity.js';
     panel?.focus();
   }
 
-  async function openTriage(state, refresh = false) {
+  async function openTriage(state, refresh = false, message = '') {
     if (requesting || problemState() !== state) return;
-    if (state.triage && !refresh) {
+    const existing = state.triage && !refresh;
+    if (!existing && !canStartTriage(state)) return;
+    if (!existing && !accessField.value) {
+      banner.textContent = 'Open Project and enter your AI access code to start Scenario Triage.';
+      return;
+    }
+    if (existing) {
+      if (message) {
+        const turns = [...(state.turns ?? []), { speaker:'You', message },
+          { speaker:'Athena', message:'I’ve reopened your saved scenario list without changing your decisions. ' + discoveryGuide(state).reply }];
+        if (!saveProblem({ ...state, turns })) return;
+        promptField.value = '';
+      }
+      banner.textContent = '';
       triageOpen = true;
       render();
       showTriagePanel();
       return;
     }
-    if (!canStartTriage(state)) return;
-    if (!accessField.value) {
-      banner.textContent = 'Open Project and enter your AI access code to start Scenario Triage.';
-      return;
-    }
     requesting = true;
     triageOpen = true;
     byId('diagnostic-send').disabled = true;
-    banner.textContent = '';
+    if (message) promptField.readOnly = true;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 60000);
+    banner.textContent = 'Athena is drafting scenarios from the confirmed workflow…';
     render();
     try {
       const response = await fetch('/api/diagnostic', {
-        method: 'POST',
+        method: 'POST', signal: controller.signal,
         headers: { 'Content-Type': 'application/json', 'X-Athena-Access-Code': accessField.value },
         body: JSON.stringify({ phase: 'triage', message: 'Generate the candidate scenario backlog.',
           context: { diagram: state.diagram, brief: state.brief, evaluation: state.evaluation, revision: state.revision,
-            confirmedRevision: state.confirmedRevision, turns: state.turns ?? [] } })
+            confirmedRevision: state.confirmedRevision, capability: assignedCapability(state).name,
+            useCase: useCaseName(selectedProblem()), turns: state.turns ?? [],
+            ...(refresh ? { priorScenarios:state.triage?.scenarios ?? [] } : {}) } })
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || 'Athena could not start Scenario Triage.');
@@ -3027,13 +3061,28 @@ import { workflowIssue } from './workflow-integrity.js';
           scenarios.push({ ...row, id, disposition: 'retained', answer: '' });
         }
       }
-      if (!saveTriage({ workflowRevision: state.revision, confirmed: false, scenarios,
-        workflowSteps: state.diagram.steps.map(step => step.label) })) triageOpen = false;
+      if (problemState() !== state) throw new Error('The workflow changed. Reopen the use case and retry Scenario Triage.');
+      const triage = { workflowRevision: state.revision, confirmed: false, scenarios,
+        workflowSteps: state.diagram.steps.map(step => step.label) };
+      const turns = [...(state.turns ?? [])];
+      if (message) turns.push({ speaker:'You', message });
+      const count = scenarios.length;
+      turns.push({ speaker:'Athena', message: 'I’ve drafted ' + count + (count === 1 ? ' scenario' : ' scenarios') +
+        ' for ' + state.diagram.title + '. Review the list in Scenario Triage. Uncheck any paths you want to exclude. We’ll resolve open rules after you review the list.' });
+      if (!saveProblem({ ...state, turns, triage })) {
+        triageOpen = false;
+      } else {
+        if (message && promptField.value.trim() === message) promptField.value = '';
+        banner.textContent = '';
+      }
     } catch (error) {
-      banner.textContent = error.message;
+      banner.textContent = controller.signal.aborted ? 'Scenario Triage timed out. Your saved work is unchanged. Please retry.'
+        : error.message || 'Athena could not draft scenarios. Please try again.';
       triageOpen = false;
     } finally {
+      clearTimeout(timeout);
       requesting = false;
+      if (message) promptField.readOnly = false;
       byId('diagnostic-send').disabled = false;
       render();
       if (triageOpen) {
@@ -3060,12 +3109,12 @@ import { workflowIssue } from './workflow-integrity.js';
     panel.append(element('p', stale
       ? 'Review required. This backlog is based on workflow revision ' + triage.workflowRevision +
         '. The workflow is now at revision ' + state.revision + '. Prior decisions are retained.'
-      : 'Workflow revision ' + triage.workflowRevision + ' · ' + (triage.confirmed ? 'Backlog confirmed' : 'Draft backlog')));
+      : 'Workflow revision ' + triage.workflowRevision + ' · ' + (triage.confirmed ? 'Backlog confirmed' : 'Draft backlog · Uncheck any scenarios you want to exclude. Keeping a scenario does not commit it to delivery.')));
     for (const scenario of triage.scenarios) {
       const card = element('section', '', 'triage-scenario');
       const approved = scenario.disposition !== 'excluded';
       card.append(element('h4', scenario.id + ' · ' + scenario.title),
-        element('p', scenario.pathType + ' · ' + (approved ? 'Approved' : 'Declined')),
+        element('p', scenario.pathType + ' · ' + (approved ? (triage.confirmed ? 'Approved' : 'Proposed') : 'Excluded')),
         element('p', scenario.condition), element('p', scenario.outcome));
       function update(changes, reopen = false) {
         if (requesting || stale || problemState().triage !== triage) return;
@@ -3078,7 +3127,7 @@ import { workflowIssue } from './workflow-integrity.js';
       checkbox.id = 'approve-scenario-' + scenario.id;
       checkbox.checked = approved;
       checkbox.disabled = stale || requesting;
-      label.append(checkbox, element('span', 'Approve scenario'));
+      label.append(checkbox, element('span', 'Keep scenario'));
       card.append(label);
       const amendmentId = 'amend-scenario-' + scenario.id;
       checkbox.addEventListener('change', () => {
@@ -4306,9 +4355,15 @@ import { workflowIssue } from './workflow-integrity.js';
     const displayed = expansion?.workflow ?? state.diagram;
     // A request for guidance is not a correction or approval. Do not call the
     // drafting model, invalidate the revision or generate a backlog on a question.
-    if (!inline && asksForNextStep(message)) {
+    const triageRequest = !inline && requestsTriage(message, state);
+    if (triageRequest && canStartTriage(state) &&
+        (!state.triage || state.triage.workflowRevision === state.revision)) {
+      return openTriage(state, false, message);
+    }
+    if (!inline && (triageRequest || asksForNextStep(message))) {
       const turns = [...(state.turns ?? []), { speaker:'You', message },
-        { speaker:'Athena', message:discoveryGuide(state).reply }];
+        { speaker:'Athena', message:(triageRequest && !state.diagram ? 'Scenario Triage needs a confirmed workflow. ' : '') +
+          discoveryGuide(state).reply }];
       if (!saveProblem({ ...state, turns })) return;
       banner.textContent = '';
       promptField.value = '';

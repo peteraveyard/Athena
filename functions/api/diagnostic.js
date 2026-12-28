@@ -34,12 +34,11 @@ If a decision is answered or partial, return the full updated workflow even when
 When the PO supplies a correction, return the complete revised diagram with retained scope and updated decisions.
 Use any saved evaluation (impact of inaction and expected value) to guide workflow proposals. Treat both statements as the PO's expectations, not measured results.
 Only Confirm workflow in the UI can approve a diagram. Use context.progress, not the conversational history, as the source of the current revision and stage. If the user asks for guidance about next steps, reply conversationally with workflow: null and leave all prior decisions open. Do not redraft or seek confirmation again for a confirmed revision. A real correction still requires a complete revised draft.
-Follow the Obsidian Method, not generic project or implementation advice. After the Blue-Sky workflow is confirmed, explicitly name Scenario Triage as the next discovery stage. If any decisions remain, resolve them first. For nextStage assignment, explain that Assign to a capability is needed before Scenario Triage. For triage, invite the user to select Start Scenario Triage to review candidate alternatives, exceptions and boundaries. For refresh, review the new revision against the previous backlog. For review or decision, finish reviewing scenarios and resolving outstanding decisions. For decisions or verify, resolve open decisions and check the expanded workflow and rules. For verified, move on to the acceptance criteria and impact assessment under Tasks. Never claim to have generated, approved or excluded scenarios in chat. Only a separate action can do so.`;
+Follow the Obsidian Method, not generic project or implementation advice. After the Blue-Sky workflow is confirmed, explicitly name Scenario Triage as the next discovery stage. If any decisions remain, resolve them first. For nextStage assignment, explain that Assign to a capability is needed before Scenario Triage. For triage, override the initial discovery question rule: return workflow: null for guidance, explain that you will propose the scenarios from the confirmed workflow and direct the user to Start Scenario Triage. Never ask the user to list, choose or prioritise scenarios, exceptions or areas of focus before seeing the candidates. Still apply explicit workflow corrections. For refresh, review the new revision against the previous backlog. For review or decision, finish reviewing scenarios and resolving outstanding decisions. For decisions or verify, resolve open decisions and check the expanded workflow and rules. For verified, move on to the acceptance criteria and impact assessment under Tasks. Never claim to have generated, approved or excluded scenarios in chat. Only a separate action can do so.`;
 
 const triageInstructions = `Run Obsidian Scenario Triage from the confirmed workflow revision.
 Return distinct candidate paths linked to 1-based activity numbers. Cover the main success, alternatives,
-rejections, exceptions and boundaries where relevant. For a voucher workflow, consider a valid voucher,
-an already redeemed voucher and payment failure after discounting. Preserve exclusions and rules.
+rejections, exceptions and boundaries where relevant. Derive the full first list yourself from the use case, capability, workflow steps, handoffs and saved evidence. Do not ask the user what to focus on before proposing candidates. Include the successful path first. Check for failed prerequisites, unavailability, timing limits, duplicate requests and failed handoffs where relevant. A failed prerequisite must not lead to the successful outcome. Do not assume extra features such as payment or cancellation without evidence. Preserve exclusions and rules.
 Keep inferred paths provisional. Describe the expected outcome or what is unclear without inventing policy.
 For material ambiguity, scope, ownership or risk, provide one focused question for the PO; otherwise leave question empty.
 Use any saved evaluation to identify paths that threaten the stated value or cause the impact of inaction. Do not change the confirmed workflow or make scope decisions.\nIf priorScenarios are supplied, use them as previous review evidence. Preserve the title, condition, outcome and question wording of each scenario that still applies and update its workflow step references. Add or revise candidates when required by the newly confirmed workflow.`;
@@ -292,7 +291,9 @@ export async function onRequestPost({ request, env }) {
 
   const workflowGuidance = workflowInstructions + (priorQuestions.length
     ? '\nThere are ' + priorQuestions.length + ' earlier questions. Use exactly that many updates, numbered from 1.'
-    : '\nThere are no prior decisions. Omit decisionUpdates. If drafting, put new questions in workflow.openDecisions. If not drafting, ask the question in reply.');
+    : context.progress?.nextStage === 'triage'
+      ? '\nScenario Triage is ready. For guidance return workflow: null with no decisionUpdates. Do not ask a discovery question or ask which exceptions to focus on. Offer Start Scenario Triage. The analyst drafts candidates before the user reviews them.'
+      : '\nThere are no prior decisions. Omit decisionUpdates. If drafting, put new questions in workflow.openDecisions. If not drafting, ask the question in reply.');
   // One deadline across both attempts. Do not wait a second full timeout after an outage.
   const discoverySignal = phase === 'workflow' ? AbortSignal.timeout(60000) : null;
   async function requestModel(repair, responseSchema = schema) {
@@ -501,6 +502,12 @@ Ask concise non-repetitive clarifications for material unresolved business rules
           ? 'I could not validate the revision, so the current diagram and open decisions are unchanged. Which step or decision should change first?'
           : 'I could not draw a consistent first draft. What should the person who starts this process receive when it succeeds?';
         return json({ reply, workflow: null, decisionUpdates: [], clarification: true });
+      }
+      // A conversational fallback must not delegate the first pass back to the PO.
+      // Preserve genuine process questions and revised workflow proposals.
+      if (!resolved.workflow && context.progress?.nextStage === 'triage' &&
+          /(?:\b(?:scenarios?|exceptions?|alternatives?|paths?)\b[^?\n]{0,150}\b(?:focus on|prioriti[sz]e|(?:explore|review|consider|cover|look at|examine) first)\b|\b(?:can|could|would) you (?:please )?(?:list|suggest|name|provide|share|specify|identify)\b[^?\n]{0,100}\b(?:scenarios?|exceptions?|alternatives?)\b)[^?\n]*\?/i.test(resolved.reply)) {
+        resolved.reply = 'I’ll draft the scenarios from your confirmed workflow first. Select Start Scenario Triage to review the successful path, alternatives, exceptions and boundary cases.';
       }
       result = resolved;
     }

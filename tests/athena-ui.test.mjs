@@ -173,7 +173,7 @@ test('Saved conversations render safely without turning pasted markup into HTML'
 });
 test('The always-visible transcript follows Send in the sidebar, not the diagnostic summary',()=>{
   const html=source('index.html');
-  const ids=['task-menu','workflow-task-list','mandatory-task-list','diagnostic-prompt','diagnostic-send','diagnostic-history','diagnostic-transcript','latest-turn','earlier-turns','workflow-edit-controls'];
+  const ids=['task-menu','workflow-task-list','mandatory-task-list','diagnostic-prompt','diagnostic-send','diagnostic-history','discovery-action','diagnostic-transcript','latest-turn','earlier-turns','workflow-edit-controls'];
   const indexes=ids.map(id=>html.indexOf('id="'+id+'"'));
   assert.ok(indexes.every((index,i)=>index>=0 && (!i || indexes[i-1]<index)));
   assert.match(html,/<div id="task-menu" hidden>/);
@@ -243,7 +243,7 @@ test('After confirmation a neutral question leads directly to Scenario Triage wi
   }
   assert.equal(ui.state().triage,undefined);
 });
-test('Confirmation proactively guides the analyst. Only pressing Start generates candidates',async()=>{
+test('Confirmation proactively guides the analyst. Pressing Start generates candidates',async()=>{
   const ui=excursion({confirmedRevision:null});
   const find=(node,label)=>node.textContent===label ? node : (node.children||[]).map(child=>find(child,label)).find(Boolean);
   const confirm=find(ui.get('workflow-edit-controls'),'Confirm workflow');
@@ -299,4 +299,93 @@ test('A business question mentioning next goes to the analyst with the actual pr
   assert.equal(context.progress.capability,'Manage excursions');
   assert.equal(context.progress.revision,context.progress.confirmedRevision);
   assert.equal(ui.state().turns.at(-1).message,'Should the original booking be preserved?');
+});
+
+const excursionPaths = [
+  {title:'Booking confirmed',steps:[1,2,3,4],pathType:'Success',condition:'Seats available',outcome:'Booked',question:''},
+  {title:'Excursion full',steps:[2],pathType:'Exception',condition:'No places left',outcome:'Not booked',question:'Offer another date?'}
+];
+test('A typed start, request for candidates or acceptance of the offer drafts paths before asking for policy',async()=>{
+  for (const message of ['Start Scenario Triage', 'Let’s proceed with Scenario Triage.', 'Can you suggest some scenarios?',
+    'Please generate the scenario list', 'What scenarios should we consider?', 'Yes please', 'Go ahead']) {
+    const ui=excursion();
+    await nextStep(ui);
+    const original=ui.state();
+    const calls=[];
+    ui.input.value=message;
+    await ui.submit(async(url,opts)=>{
+      calls.push(JSON.parse(opts.body));
+      return Response.json({scenarios:excursionPaths});
+    });
+    assert.deepEqual(calls.map(c=>c.phase),['triage'],message);
+    assert.equal(calls[0].context.capability,'Manage excursions');
+    assert.equal(calls[0].context.confirmedRevision,4);
+    const state=ui.state();
+    assert.equal(state.diagram,original.diagram);
+    assert.equal(state.confirmedRevision,4);
+    assert.equal(state.triage.confirmed,false);
+    assert.equal(state.triage.scenarios.length,2);
+    assert.equal(state.triage.scenarios[1].id,'SC-02');
+    assert.equal(state.turns.at(-2).message,message);
+    assert.match(state.turns.at(-1).message,/drafted 2 scenarios/);
+    assert.doesNotMatch(state.turns.at(-1).message,/\?/);
+    assert.equal(ui.get('message-label').textContent,'Your message');
+    assert.equal(ui.input.value,'');
+    const triage=state.triage;
+    triage.scenarios[1].answer='No alternate dates';
+    await nextStep(ui,'Start Scenario Triage');
+    assert.equal(ui.state().triage,triage);
+    assert.equal(triage.scenarios[1].answer,'No alternate dates');
+  }
+});
+test('A start command honours missing prerequisites and does not invent approval',async()=>{
+  for (const [progress,needed] of [[{confirmedRevision:null},/Confirm workflow/],
+      [{capabilityAssignment:undefined}, /Assign to a capability/],
+      [{triage:{workflowRevision:3,confirmed:false,scenarios:[]}},/earlier workflow/]]) {
+    const ui=excursion(progress);
+    assert.match(await nextStep(ui,'Start Scenario Triage'),needed);
+  }
+});
+test('An unrelated yes, a question about triage or a condition is not an instruction to generate',async()=>{
+  for (const message of ['Yes please','What is Scenario Triage?', 'Do not start Scenario Triage', 'What happens if no places are available?', 'Start Scenario Triage only if the booking is valid']) {
+    const ui=excursion();
+    ui.input.value=message;
+    let phase;
+    await ui.submit(async(url,opts)=>{
+      phase=JSON.parse(opts.body).phase;
+      return Response.json({reply:'No change.',workflow:null});
+    });
+    assert.equal(phase,'workflow',message);
+    assert.equal(ui.state().triage,undefined);
+  }
+});
+test('Triage errors preserve the typed request and do not replace the workflow or create a ghost list',async()=>{
+  for (const error of [Response.json({error:'Try later.'},{status:502}),Response.json({scenarios:[]})]) {
+    const ui=excursion();
+    const before=ui.state();
+    ui.input.value='Start Scenario Triage';
+    await ui.submit(async()=>error);
+    assert.equal(ui.input.value,'Start Scenario Triage');
+    assert.equal(ui.state(),before);
+    assert.match(ui.get('diagnostic-status').textContent,/try/i);
+  }
+});
+
+test('A new use case explains the prerequisite without treating the start command as the brief',async()=>{
+  const ui=app(true);
+  ui.input.value='Start Scenario Triage';
+  await ui.submit(async()=>{throw Error('Do not generate a workflow from a navigation command');});
+  assert.match(content(ui.get('latest-turn')),/Scenario Triage needs a confirmed workflow/);
+  assert.equal(vm.runInContext('diagnosticState.problemSituations[0].state.brief',ui.sandbox),'');
+  assert.equal(ui.input.value,'');
+});
+test('Scenario Triage times out visibly so a typed start can be retried',async()=>{
+  const ui=excursion();
+  ui.sandbox.setTimeout=fn=>{fn();};
+  ui.input.value='Start Scenario Triage';
+  await ui.submit(async(url,opts)=>{opts.signal.throwIfAborted();});
+  assert.equal(ui.state().triage,undefined);
+  assert.equal(ui.input.value,'Start Scenario Triage');
+  assert.match(ui.get('diagnostic-status').textContent,/timed out/);
+  assert.equal(ui.input.readOnly,false);
 });

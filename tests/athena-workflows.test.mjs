@@ -160,3 +160,35 @@ test('An incomplete first generation gets one repair; unsupported conditions can
   assert.equal(clarification.calls.length,2); assert.equal(clarification.value.workflow,null);
   assert.equal(clarification.value.reply,question);
 });
+
+test('Confirmed workflow chat never hands scenario discovery back to the user, even on a missed phrasing',async t=>{
+  const result=await send(t,[{workflow:null,reply:'Could you specify any particular scenarios or exceptions you would like to focus on first during the triage?'}],
+    {message:'I am ready for the next activity.',diagram:null,context:{progress:{nextStage:'triage',revision:4,confirmedRevision:4}}});
+  assert.equal(result.status,200);
+  assert.equal(result.value.workflow,null);
+  assert.match(result.value.reply,/Start Scenario Triage/);
+  assert.doesNotMatch(result.value.reply,/\?/);
+  assert.match(result.calls[0].instructions,/Do not ask a discovery question/);
+});
+test('The scenario generation endpoint uses the confirmed workflow and requests a first pass, not a discovery interview',async t=>{
+  const diagram={title:'Book excursion',openDecisions:[],exclusions:[],
+    steps:['Request information','Select excursion','Book excursion','Booking confirmed'].map((label,i)=>({
+      label,role:'Travel company',kind:i===3?'outcome':'activity'})),
+    edges:[1,2,3].map(from=>({from,to:from+1,label:''}))};
+  const scenarios=[{title:'Excursion available',pathType:'Success',condition:'Seats available',outcome:'Booking confirmed',question:'',steps:[1,2,3,4]},
+    {title:'Excursion full',pathType:'Exception',condition:'No places remaining',outcome:'Not booked',question:'Offer another date?',steps:[2]}];
+  const result=await send(t,[{scenarios}],{phase:'triage',diagram,context:{revision:4,confirmedRevision:4,capability:'Manage excursions'}});
+  assert.equal(result.status,200);
+  assert.deepEqual(result.value.scenarios,scenarios);
+  assert.match(result.calls[0].instructions,/Include the successful path first/);
+  assert.equal(JSON.parse(result.calls[0].input).context.capability,'Manage excursions');
+  assert.deepEqual(result.calls[0].text.format.schema.required,['scenarios']);
+});
+
+test('A legitimate question about a workflow correction is not suppressed while triage is ready', async t=>{
+  const reply='Which scenarios does the new eligibility rule apply to?';
+  const result=await send(t,[{workflow:null,reply}],{message:'Change the eligibility rule.',
+    context:{progress:{nextStage:'triage',revision:4,confirmedRevision:4}}});
+  assert.equal(result.status,200);
+  assert.equal(result.value.reply,reply);
+});
