@@ -292,7 +292,7 @@ export async function onRequestPost({ request, env }) {
   const workflowGuidance = workflowInstructions + (priorQuestions.length
     ? '\nThere are ' + priorQuestions.length + ' earlier questions. Use exactly that many updates, numbered from 1.'
     : context.progress?.nextStage === 'triage'
-      ? '\nScenario Triage is ready. For guidance return workflow: null with no decisionUpdates. Do not ask a discovery question or ask which exceptions to focus on. Offer Start Scenario Triage. The analyst drafts candidates before the user reviews them.'
+      ? '\nScenario Triage is ready. For guidance return workflow: null with no decisionUpdates. Do not ask a discovery question or ask which exceptions to focus on. Never ask permission to start triage, narrate a future intention instead of acting, or claim the workflow is confirmed based solely on the conversation. Only a revision saved as confirmed is approved. Offer Start Scenario Triage. The analyst drafts candidates before the user reviews them.'
       : '\nThere are no prior decisions. Omit decisionUpdates. If drafting, put new questions in workflow.openDecisions. If not drafting, ask the question in reply.');
   // One deadline across both attempts. Do not wait a second full timeout after an outage.
   const discoverySignal = phase === 'workflow' ? AbortSignal.timeout(60000) : null;
@@ -506,7 +506,8 @@ Ask concise non-repetitive clarifications for material unresolved business rules
       // A conversational fallback must not delegate the first pass back to the PO.
       // Preserve genuine process questions and revised workflow proposals.
       if (!resolved.workflow && context.progress?.nextStage === 'triage' &&
-          /(?:\b(?:scenarios?|exceptions?|alternatives?|paths?)\b[^?\n]{0,150}\b(?:focus on|prioriti[sz]e|(?:explore|review|consider|cover|look at|examine) first)\b|\b(?:can|could|would) you (?:please )?(?:list|suggest|name|provide|share|specify|identify)\b[^?\n]{0,100}\b(?:scenarios?|exceptions?|alternatives?)\b)[^?\n]*\?/i.test(resolved.reply)) {
+          (/\b(?:does (?:that|this) sound (?:good|right|ok|okay) (?:for|to)|shall (?:i|we)|would you like (?:me |us )?to|are you ready (?:for|to)) (?:(?:begin|start|starting|beginning|proceed with|move on to) (?:the )?)?scenario triage\s*\?/i.test(resolved.reply) ||
+          /(?:\b(?:scenarios?|exceptions?|alternatives?|paths?)\b[^?\n]{0,150}\b(?:focus on|prioriti[sz]e|(?:explore|review|consider|cover|look at|examine) first)\b|\b(?:can|could|would) you (?:please )?(?:list|suggest|name|provide|share|specify|identify)\b[^?\n]{0,100}\b(?:scenarios?|exceptions?|alternatives?)\b)[^?\n]*\?/i.test(resolved.reply))) {
         resolved.reply = 'I’ll draft the scenarios from your confirmed workflow first. Select Start Scenario Triage to review the successful path, alternatives, exceptions and boundary cases.';
       }
       result = resolved;

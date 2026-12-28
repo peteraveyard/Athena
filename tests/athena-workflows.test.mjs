@@ -192,3 +192,13 @@ test('A legitimate question about a workflow correction is not suppressed while 
   assert.equal(result.status,200);
   assert.equal(result.value.reply,reply);
 });
+
+test('The permission question from the live handover cannot be returned as another chat gate',async t=>{
+  const reply='You have confirmed the workflow. I will now propose candidate scenarios. Does that sound good for starting Scenario Triage?';
+  const result=await send(t,[{workflow:null,reply}],{message:'We are ready to continue with the next activity.',
+    context:{progress:{nextStage:'triage',revision:4,confirmedRevision:4}}});
+  assert.equal(result.status,200);
+  assert.equal(result.value.workflow,null);
+  assert.match(result.value.reply,/Start Scenario Triage/);
+  assert.doesNotMatch(result.value.reply,/\?/);
+});

@@ -389,3 +389,112 @@ test('Scenario Triage times out visibly so a typed start can be retried',async()
   assert.match(ui.get('diagnostic-status').textContent,/timed out/);
   assert.equal(ui.input.readOnly,false);
 });
+
+const lastOffer = 'You have confirmed the workflow: Holiday Customer finds holiday destination on website, then confirms excursion booking. Since all decisions are resolved, the next step is to begin Scenario Triage. I will now propose candidate scenarios. Does that sound good for starting Scenario Triage?';
+const loopTranscript = () => [{speaker:'You',message:'Begin scenario triage'}, {speaker:'Athena',message:lastOffer}];
+const scenarioReply = () => Response.json({scenarios:excursionPaths});
+test('The actual permission-loop question on a saved confirmed case hands Yes straight to triage',async()=>{
+  for (const message of ['Yes','Yes please','OK go ahead','Go ahead','Please do','Yes, it does','That sounds good','Begin scenario triage','Lets do the scenario triage now','Can we please begin the scenario triage?']) {
+    const ui=excursion({turns:loopTranscript()});
+    assert.equal(ui.get('discovery-action').children[0].textContent,'Start Scenario Triage');
+    assert.doesNotMatch(content(ui.get('latest-turn')),/Does that sound good/);
+    assert.equal(ui.state().turns.at(-1).message,lastOffer);
+    assert.equal(ui.get('message-label').textContent,'Your message');
+    const calls=[];
+    ui.input.value=message;
+    await ui.submit(async(url,opts)=>{calls.push(JSON.parse(opts.body).phase);return scenarioReply();});
+    assert.deepEqual(calls,['triage'],message);
+    assert.equal(ui.state().confirmedRevision,4);
+    assert.equal(ui.state().triage?.scenarios.length,2);
+    assert.equal(ui.state().turns.at(-2).message,message);
+  }
+});
+test('Begin before confirmation gives one explicit combined control. One click confirms that revision and starts once',async()=>{
+  const ui=excursion({confirmedRevision:null});
+  const answer=await nextStep(ui,'Begin scenario triage');
+  assert.match(answer,/Confirm workflow and start Scenario Triage/);
+  assert.equal(ui.state().confirmedRevision,null);
+  const button=ui.get('discovery-action').children[0];
+  assert.equal(button.textContent,'Confirm workflow and start Scenario Triage');
+  const calls=[];
+  ui.sandbox.fetch=async(url,opts)=>{calls.push(JSON.parse(opts.body));return scenarioReply();};
+  const started=button.listeners.click[0]();
+  await button.listeners.click[0]();
+  await started;
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].phase,'triage');
+  assert.equal(calls[0].context.confirmedRevision,4);
+  assert.equal(ui.state().triage.scenarios.length,2);
+});
+test('A saved chat claim cannot approve a draft and a change of revision cancels the old handover',async()=>{
+  const ui=excursion({confirmedRevision:null,turns:loopTranscript()});
+  assert.match(content(ui.get('latest-turn')),/still marked Draft/);
+  await nextStep(ui,'Yes');
+  assert.equal(ui.state().confirmedRevision,null);
+  const action=ui.get('discovery-action').children[0];
+  ui.state().revision++;
+  ui.sandbox.athenaWorkflow.render();
+  assert.equal(ui.get('discovery-action').children[0].textContent,'Review draft');
+  await action.listeners.click[0]();
+  assert.equal(ui.state().confirmedRevision,null);
+  assert.equal(ui.state().triage,undefined);
+});
+test('An offer on a saved case with open decisions does not skip them or claim that the case was approved',async()=>{
+  const ui=excursion({turns:loopTranscript()});
+  ui.state().diagram.openDecisions=['Who checks availability?'];
+  assert.match(await nextStep(ui,'Yes please'),/Who checks availability/);
+  assert.equal(ui.state().triage,undefined);
+});
+test('A repeated workflow in a different field order does not erase confirmation. A genuine edit does.',async()=>{
+  const ui=excursion();
+  const original=ui.state().diagram;
+  const {steps,edges,title,exclusions,openDecisions}=original;
+  const workflow={openDecisions,steps,edges,title,exclusions};
+  ui.input.value='Tell me about this handover';
+  await ui.submit(async()=>Response.json({reply:lastOffer,workflow}));
+  assert.equal(ui.state().diagram,original);
+  assert.equal(ui.state().revision,4);
+  assert.equal(ui.state().confirmedRevision,4);
+  assert.doesNotMatch(ui.state().turns.at(-1).message,/sound good/);
+  ui.input.value='Replace Select excursion with Pick a tour';
+  await ui.submit(async()=>Response.json({reply:'Check the new label.',workflow:{...workflow,steps:steps.map((item,i)=>i===1?{...item,label:'Pick a tour'}:item)}}));
+  assert.equal(ui.state().confirmedRevision,null);
+  assert.equal(ui.state().revision,5);
+  assert.equal(ui.state().diagram.steps[1].label,'Pick a tour');
+});
+test('A yes to a business question, a refusal or a conditional instruction is never blanket authority',async()=>{
+  for (const [msg,last] of [['Yes','Should excursion cancellation be included in Scenario Triage?'],
+    ['Yes','Does that sound good for starting Scenario Triage? Is payment required?'],
+    ['No',lastOffer],['Yes, but first change the booking steps',lastOffer],['Do not begin Scenario Triage',lastOffer]]) {
+    const ui=excursion({turns:[{speaker:'Athena',message:last}]});
+    ui.input.value=msg;
+    const phases=[];
+    await ui.submit(async(url,opts)=>{phases.push(JSON.parse(opts.body).phase);return Response.json({reply:'Understood.',workflow:null});});
+    assert.deepEqual(phases,['workflow']);
+    assert.equal(ui.state().triage,undefined);
+  }
+});
+
+test('The exact Begin scenario triage command works before and after a page redraw, without a previous offer',async()=>{
+  const ui=excursion({turns:[]});
+  ui.sandbox.athenaWorkflow.render();
+  assert.equal(ui.get('diagnostic-history').hidden,false);
+  assert.equal(ui.get('discovery-action').children[0].textContent,'Start Scenario Triage');
+  const calls=[];
+  ui.input.value='Begin scenario triage';
+  await ui.submit(async(url,opts)=>{calls.push(JSON.parse(opts.body).phase);return scenarioReply();});
+  assert.deepEqual(calls,['triage']);
+  assert.equal(ui.state().triage.scenarios.length,2);
+  ui.sandbox.athenaWorkflow.render();
+  await nextStep(ui,'Begin scenario triage');
+  assert.equal(ui.state().triage.scenarios.length,2);
+});
+test('An unlinked or blocked saved case shows the specific action instead of another invitation',async()=>{
+  for(const [progress,label] of [[{capabilityAssignment:undefined},'Assign to a capability'],
+    [{confirmedRevision:null},'Confirm workflow and start Scenario Triage']]){
+    const ui=excursion({...progress,turns:loopTranscript()});
+    assert.equal(ui.get('discovery-action').children[0].textContent,label);
+    assert.match(content(ui.get('latest-turn')),new RegExp(label));
+    assert.equal(ui.state().triage,undefined);
+  }
+});
