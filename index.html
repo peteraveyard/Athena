@@ -142,6 +142,12 @@ header #save-project-status{min-width:0;overflow-wrap:anywhere;color:#d5ddf0;fon
 #workflow-triage .triage-scenario p{margin-bottom:7px}
 #workflow-triage label{margin:8px 0}
 #workflow-triage .triage-confirm{margin-top:12px}
+#workflow-triage .decision-actions{display:flex;gap:8px 16px;align-items:center;flex-wrap:wrap}
+#workflow-triage .decision-receipt{font-size:14px;font-weight:600;color:#775211}
+#workflow-triage .decision-receipt[data-status="saved"]{color:#146246}
+#workflow-triage .decision-receipt[data-status="error"]{color:#9e2820}
+#workflow-triage .triage-summary{display:grid;justify-items:start;gap:8px;margin-top:14px;padding:16px;background:#f0f3fb;border-radius:8px}
+#workflow-triage .triage-summary button{white-space:normal;text-align:left}
 .project-items{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:6px 24px;border-bottom:1px solid #d4dcef;background:#f6f8fc}
 .project-items[hidden]{display:none}
 .project-items label{margin:0;font-size:13px}
@@ -639,7 +645,7 @@ render();
 <script src="work-tickets.js?v=review1"></script>
 <script src="report-models.js?v=review1"></script>
 <script src="reporting.js?v=prompt1"></script>
-<script type="module" src="workflow-discovery.js?v=triage-handover-3"></script>
+<script type="module" src="workflow-discovery.js?v=decision-feedback-4"></script>
 <script src="handover.js?v=panels1"></script>
 
 </body>

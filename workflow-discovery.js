@@ -603,6 +603,22 @@ import { workflowIssue } from './workflow-integrity.js';
       /^(?:what|which) (?:other |possible )?(?:scenarios|exceptions) (?:are there|should (?:we|i) (?:review|consider|test|include)|can you (?:suggest|identify))$/.test(words);
   }
 
+  // Only an instruction to apply the reviewed scenarios belongs to expansion.
+  // Leave specific edits (e.g. rename a step), questions and conditions alone.
+  function requestsExpansion(message) {
+    const words = decisionKey(message.replace(/[’']/g, ''))
+      .replace(/^(?:(?:ok|okay|yes|no|right|thanks|athena|please|now|so|then|and|just|go ahead and|go ahead) +)*/, '')
+      .replace(/^(?:(?:can|could|would|will) you|lets|i want you to|i would like you to|id like you to) /, '')
+      .replace(/^(?:please |now |just |go ahead and )+/, '')
+      .replace(/(?: please| now| for me| for us)+$/, '');
+    const diagram = '(?:(?:the|my|our|this|current|existing|expanded|activity|workflow|blue sky|process) )*(?:diagram|workflow|flowchart)';
+    const paths = '(?:(?:the|all|these|my|our|results of|outcomes of|saved|retained|approved|agreed|selected|new|alternative|exception|other|scenario|triage) )*(?:scenarios|paths|branches|exceptions|answers|decisions|alternative flows|scenario triage)';
+    const scope = paths + '(?: and ' + paths + ')?';
+    return new RegExp('^(?:update|expand|redraw|regenerate|generate|create|draw|verify|build|revise|refresh) ' + diagram +
+      '(?: and business rules| (?:with|using|based on|from|to (?:include|reflect|show|incorporate|add)) ' + scope + ')?$').test(words) ||
+      new RegExp('^(?:add|include|show|incorporate|apply|embed) ' + scope + ' (?:on|in|into|to) ' + diagram + '$').test(words);
+  }
+
   function discoveryGuide(state, starting = false) {
     const focus = id => () => byId(id)?.focus();
     const guide = (stage, reply, label, run) => ({ stage, reply, label, run });
@@ -2679,7 +2695,7 @@ import { workflowIssue } from './workflow-integrity.js';
       scenarios: triage.scenarios.map(item => ({ ...item, steps: item.steps.map(step => mapped.get(step)) })) };
   }
 
-  async function openExpansion(state, refresh = false) {
+  async function openExpansion(state, refresh = false, chatMessage = '') {
     if (requesting || problemState() !== state) return;
     if (!canStartTriage(state)) {
       banner.textContent = 'Confirm the Blue-Sky workflow and link a capability first.';
@@ -2701,6 +2717,10 @@ import { workflowIssue } from './workflow-integrity.js';
     }
 
     const existing = currentExpansion(state);
+    // The fallback generated rules, not a new diagram. A retry must not
+    // silently mark the unchanged successful path as the verified expansion.
+    if (existing?.workflowKept && !existing.verified && !existing.decisionsPending &&
+        !existing.workflow.openDecisions.length) refresh = true;
     if (existing && !refresh && workflowIssue(existing.workflow)) {
       banner.textContent = 'The saved expansion needs correction. Review the scenario paths and regenerate it before verification.';
       return;
@@ -2771,13 +2791,23 @@ import { workflowIssue } from './workflow-integrity.js';
       const blueSkyLayout = state.workflowLayouts?.blueSky;
       const workflowLayouts = result.workflowKept && blueSkyLayout?.key === workflowLayoutKey(workflow)
         ? { ...state.workflowLayouts, expanded: blueSkyLayout } : state.workflowLayouts;
-      if (!saveProblem({ ...state, triage, expansion, workflowLayouts })) throw new Error('Athena could not save the updated diagram in this browser.');
+      if (problemState() !== state) throw new Error('The workflow changed. Review your current decisions and try again.');
+      const next = { ...state, triage, expansion, workflowLayouts };
+      if (chatMessage) {
+        const resultText = result.workflowKept ? 'I kept the original diagram because the proposed update failed validation. Your decisions are saved. Select Verify the expanded workflow to retry.'
+          : expansion.verified ? 'I’ve generated the expanded workflow from your saved decisions. Review the branches and outcomes in the expanded diagram.'
+          : 'I’ve drafted the expanded workflow. Resolve the outstanding decisions below the diagram before verification.';
+        next.turns = [...(state.turns ?? []), {speaker:'You', message:chatMessage}, {speaker:'Athena', message:resultText}];
+      }
+      if (!saveProblem(next)) throw new Error('Athena could not save the updated diagram in this browser.');
       triageOpen = false;
       expansionStatus = pending ? triagePendingMessage({ ...state, triage })
-        : result.workflowKept ? 'Rules and criteria drafted. Review the retained diagram before verifying.'
+        : result.workflowKept ? 'The proposed diagram failed validation. Verify again to retry using your saved decisions.'
         : expansion.verified ? '' : 'The diagram is updated. Review its open decisions before verification.';
     } catch (error) {
       expansionStatus = 'Diagram update failed. ' + error.message;
+      banner.textContent = expansionStatus + ' Your saved scenario decisions are unchanged.';
+      if (chatMessage && problemState() === state) promptField.value = chatMessage;
     } finally {
       requesting = expandingWorkflow = false;
       byId('diagnostic-send').disabled = false;
@@ -2845,7 +2875,7 @@ import { workflowIssue } from './workflow-integrity.js';
     section.tabIndex = -1;
     section.append(element('h3', 'Expanded workflow · ' + (expansion.verified ? 'Verified' : 'Draft'), 'workflow-expansion-heading'));
     if (expansion.workflowKept && !expansion.verified) {
-      section.append(element('p', 'Athena kept the confirmed diagram and drafted the rules and criteria below. Check the scenario paths, then select Verify the expanded workflow and business rules under Tasks beside Ask Athena.',
+      section.append(element('p', 'The proposed diagram failed validation. Athena kept the confirmed diagram and your decisions. Use the verification button in Ask Athena to retry the diagram update.',
         'workflow-expansion-status'));
     } else if (expansion.updatedAt && !expansion.decisionsPending) {
       const status = element('p', expansion.diagramChanged
@@ -3168,15 +3198,64 @@ import { workflowIssue } from './workflow-integrity.js';
     if (stale && !requesting && canStartTriage(state)) {
       panel.append(taskAction('Refresh scenarios for this workflow', () => openExpansion(problemState())));
     }
-    panel.append(element('p', stale
+    const describeBacklog = () => element('p', stale
       ? 'Review required. This backlog is based on workflow revision ' + triage.workflowRevision +
         '. The workflow is now at revision ' + state.revision + '. Prior decisions are retained.'
-      : 'Workflow revision ' + triage.workflowRevision + ' · ' + (triage.confirmed ? 'Backlog confirmed' : 'Draft backlog · Uncheck any scenarios you want to exclude. Keeping a scenario does not commit it to delivery.')));
+      : 'Workflow revision ' + triage.workflowRevision + ' · ' + (triage.confirmed ? 'Backlog confirmed' : 'Draft backlog · Uncheck any scenarios you want to exclude. Keeping a scenario does not commit it to delivery.'));
+    const keptLabels = [];
+    const description = describeBacklog();
+    panel.append(description);
+    const editors = new Map();
+    const summary = element('div', '', 'triage-summary');
+    const progress = element('strong');
+    const hint = element('span');
+    const advance = element('button', '', 'primary');
+    advance.type = 'button';
+    summary.append(progress, hint, advance);
+    function focusDecision(id) {
+      const input = editors.get(id).input;
+      input.scrollIntoView({ block: 'center' });
+      input.focus();
+    }
+    function unsavedDecision() {
+      return triage.scenarios.find(item => editors.has(item.id) &&
+        editors.get(item.id).input.value.trim() !== (item.answer ?? '').trim());
+    }
+    function showProgress() {
+      const questions = triage.scenarios.filter(item => editors.has(item.id));
+      const count = questions.filter(item => item.answer?.trim()).length;
+      const pending = firstUnansweredScenario(triage);
+      const dirty = unsavedDecision();
+      const next = dirty || pending;
+      const guide = discoveryGuide(problemState());
+      progress.textContent = questions.length ? count + ' of ' + questions.length + ' decisions saved in this browser' : 'No decisions required';
+      hint.textContent = dirty ? 'Save your changes to ' + dirty.id + ' before continuing.'
+        : pending ? pending.title : guide.stage === 'verify' ? 'Review the scenarios you’ve kept, then verify the workflow.' : guide.reply;
+      advance.hidden = !next && (!guide.run || guide.stage === 'review');
+      advance.textContent = next ? 'Next: ' + next.id : guide.label ?? '';
+      for (const [id, editor] of editors) {
+        editor.link.hidden = !editor.saved || id === next?.id;
+        editor.link.textContent = next ? 'Next: ' + next.id : 'See next step';
+      }
+    }
+    advance.addEventListener('click', () => {
+      const latest = problemState();
+      if (requesting || latest.triage !== triage) return;
+      const next = unsavedDecision() || firstUnansweredScenario(triage);
+      if (next) return focusDecision(next.id);
+      const guide = discoveryGuide(latest);
+      if (guide.stage === 'verify' && !accessField.value && !currentExpansion(latest)) {
+        hint.textContent = 'Open Project and enter your AI access code to draft the expanded workflow.';
+        return;
+      }
+      return guide.run?.();
+    });
     for (const scenario of triage.scenarios) {
       const card = element('section', '', 'triage-scenario');
       const approved = scenario.disposition !== 'excluded';
-      card.append(element('h4', scenario.id + ' · ' + scenario.title),
-        element('p', scenario.pathType + ' · ' + (approved ? (triage.confirmed ? 'Approved' : 'Proposed') : 'Excluded')),
+      const disposition = element('p', scenario.pathType + ' · ' + (approved ? (triage.confirmed ? 'Approved' : 'Proposed') : 'Excluded'));
+      if (approved) keptLabels.push({ disposition, scenario });
+      card.append(element('h4', scenario.id + ' · ' + scenario.title), disposition,
         element('p', scenario.condition), element('p', scenario.outcome));
       function update(changes, reopen = false) {
         if (requesting || stale || problemState().triage !== triage) return;
@@ -3215,25 +3294,73 @@ import { workflowIssue } from './workflow-integrity.js';
             answer.input.readOnly = stale || requesting;
             card.append(answer.wrapper);
             if (!stale) {
-              const saveAnswer = () => {
+              const id = scenario.id;
+              answer.input.id = 'triage-decision-' + id;
+              const receipt = element('span', '', 'decision-receipt');
+              receipt.setAttribute('role', 'status');
+              const link = taskAction('', () => {
+                if (requesting || problemState().triage !== triage) return;
+                const pending = unsavedDecision() || firstUnansweredScenario(triage);
+                if (pending) return focusDecision(pending.id);
+                summary.scrollIntoView({ block: 'center' });
+                if (!advance.hidden) advance.focus();
+              });
+              const editor = { input: answer.input, link, saved: false };
+              editors.set(id, editor);
+              function report(status, text) {
+                editor.saved = status === 'saved';
+                receipt.dataset.status = status;
+                receipt.textContent = text;
+              }
+              function saveAnswer(explicit) {
                 if (requesting || problemState().triage !== triage) return;
                 const value = answer.input.value.trim();
-                const current = triage.scenarios.find(item => item.id === scenario.id);
-                if (value === (current.answer ?? '')) return;
-                const next = { ...triage, scenarios: triage.scenarios.map(item => item.id === scenario.id
-                  ? { ...item, answer: value } : item) };
-                if (saveProblem({ ...problemState(), triage: next })) {
+                const current = triage.scenarios.find(item => item.id === id);
+                const changed = value !== (current.answer ?? '').trim();
+                if (changed) {
+                  const next = { ...triage, confirmed: false, scenarios: triage.scenarios.map(item => item.id === id
+                    ? { ...item, answer: value } : item) };
+                  if (!saveProblem({ ...problemState(), triage: next })) {
+                    report('error', id + ' not saved. Your text is still here. Try Save decision again.');
+                    showProgress();
+                    return;
+                  }
+                  const reopen = triage.confirmed;
                   triage = next;
+                  if (reopen) {
+                    description.textContent = describeBacklog().textContent;
+                    for (const item of keptLabels) item.disposition.textContent = item.scenario.pathType + ' · Proposed';
+                  }
                   renderTasks(problemState());
+                  showDiscoveryAction(problemState());
                 }
-              };
-              answer.input.addEventListener('change', saveAnswer);
-              card.append(taskAction('Save decision', saveAnswer));
+                if (value) report('saved', '✓ ' + id + (explicit
+                  ? (changed ? ' saved in this browser.' : ' already saved in this browser.')
+                  : ' saved automatically in this browser.'));
+                else report('empty', changed ? 'Decision cleared. Enter a new answer or uncheck Keep scenario.' : 'Enter a decision for ' + id + '.');
+                showProgress();
+              }
+              if (scenario.answer?.trim()) report('saved', '✓ ' + id + ' saved in this browser.');
+              answer.input.addEventListener('input', () => {
+                const current = triage.scenarios.find(item => item.id === id);
+                if (answer.input.value.trim() !== (current.answer ?? '').trim()) report('dirty', 'Unsaved changes');
+                else if (current.answer?.trim()) report('saved', '✓ ' + id + ' saved in this browser.');
+                else report('empty', '');
+                showProgress();
+              });
+              answer.input.addEventListener('change', () => saveAnswer(false));
+              const actions = element('div', '', 'decision-actions');
+              actions.append(taskAction('Save decision', () => saveAnswer(true)), receipt, link);
+              card.append(actions);
             }
           }
         }
       }
       panel.append(card);
+    }
+    if (!stale && !requesting) {
+      showProgress();
+      panel.append(summary);
     }
     if (expandingWorkflow) {
       panel.append(element('span', 'Athena is updating the diagram and drafting business rules…', 'triage-progress'));
@@ -4408,22 +4535,44 @@ import { workflowIssue } from './workflow-integrity.js';
     const displayed = expansion?.workflow ?? state.diagram;
     // A request for guidance is not a correction or approval. Do not call the
     // drafting model, invalidate the revision or generate a backlog on a question.
+    // The successful-path editor has neither the retained scenarios nor their
+    // decisions. Use the same guarded expansion as the verification button.
+    const updateRequest = !inline && state.triage && requestsExpansion(message);
+    if (updateRequest) {
+      const guide = discoveryGuide(state);
+      if (guide.stage === 'verify' && (!expansion || (expansion.workflowKept && !expansion.verified))) {
+        if (!accessField.value) {
+          banner.textContent = 'Open Project and enter your AI access code. Your message is still here.';
+          return;
+        }
+        promptField.value = '';
+        return openExpansion(state, false, message);
+      }
+    }
     const triageRequest = !inline && requestsTriage(message, state);
     if (triageRequest && canStartTriage(state) &&
         (!state.triage || state.triage.workflowRevision === state.revision)) {
       return openTriage(state, false, message);
     }
-    if (!inline && (triageRequest || asksForNextStep(message))) {
+    if (!inline && (updateRequest || triageRequest || asksForNextStep(message))) {
       const rememberStart = triageRequest && state.diagram && !state.triage && !workflowReady(state);
       const prefix = triageRequest && !state.diagram ? 'Scenario Triage needs a confirmed workflow. ' : '';
+      const guide = discoveryGuide(state, rememberStart);
+      const reply = updateRequest && expansion && guide.stage === 'verified'
+        ? 'The expanded workflow already uses your saved decisions. I’ve opened it for review. To change a path, tell me which connection to change.'
+        : guide.reply;
       const turns = [...(state.turns ?? []), {speaker:'You', message},
-        {speaker:'Athena', message:prefix + discoveryGuide(state, rememberStart).reply,
+        {speaker:'Athena', message:prefix + reply,
           ...(rememberStart ? { startTriageRevision:state.revision } : {})}];
       if (!saveProblem({ ...state, turns })) return;
       banner.textContent = '';
       promptField.value = '';
       render();
       revealConversation();
+      if (updateRequest && guide.stage === 'decision') {
+        await openTriage(problemState());
+        byId('triage-decision-' + firstUnansweredScenario(state.triage).id)?.focus();
+      } else if (updateRequest && expansion) showExpansion();
       return;
     }
     const handoff = !inline && displayed && rewireHandoff(displayed, message, !!expansion);

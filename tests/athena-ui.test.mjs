@@ -498,3 +498,176 @@ test('An unlinked or blocked saved case shows the specific action instead of ano
     assert.equal(ui.state().triage,undefined);
   }
 });
+
+
+function travelTriage() {
+  const scenarios = [excursionPaths[0],excursionPaths[1],
+    {...excursionPaths[1],title:'Customer abandons booking',question:'Save partial booking?'},
+    {...excursionPaths[1],title:'Duplicate booking',question:'Allow a duplicate?'}]
+    .map((item,i)=>({...item,id:'SC-0'+(i+1),answer:'',disposition:i===1?'excluded':'retained'}));
+  return {workflowRevision:4,confirmed:false,scenarios};
+}
+function triageForm(ui) {
+  const nodes=[];
+  function visit(el) {
+    if (!el || typeof el!=='object') return;
+    nodes.push(el);
+    el.children?.forEach(visit);
+  }
+  visit(ui.get('workflow-workspace'));
+  const byClass=name=>nodes.filter(el=>el.className===name);
+  const rows=byClass('decision-actions').map(row=>row.children);
+  const inputs=nodes.filter(el=>el.id?.startsWith('triage-decision-'));
+  const [progress,hint,advance]=byClass('triage-summary')[0]?.children ?? [];
+  const fire=(node,event='click')=>node.listeners[event][0]();
+  function enter(i,value) {
+    inputs[i].value=value;
+    fire(inputs[i],'input');
+  }
+  return {rows,inputs,progress,hint,advance,fire,enter};
+}
+test('Saving two decisions in place gives receipts, next unanswered question, and a working verification shortcut',async()=>{
+  const ui=excursion({triage:travelTriage()});
+  await nextStep(ui,'Begin Scenario Triage');
+  const {rows,inputs,progress,advance,fire,enter}=triageForm(ui);
+  assert.equal(rows.length,2);
+  assert.match(progress.textContent,/0 of 2/);
+  let writes=0;
+  ui.sandbox.athenaProjects.save=()=>{writes++};
+  enter(0,'Discard');
+  assert.match(rows[0][1].textContent,/Unsaved/);
+  fire(inputs[0],'change');
+  assert.match(rows[0][1].textContent,/saved automatically/);
+  fire(rows[0][0]);
+  assert.equal(writes,1);
+  assert.match(rows[0][1].textContent,/SC-03 already saved/);
+  assert.match(progress.textContent,/1 of 2/);
+  fire(rows[0][2]);
+  assert.ok(inputs[1].scrolled);
+  enter(1,'Warn and require explicit confirmation');
+  fire(rows[1][0]);
+  assert.match(progress.textContent,/2 of 2/);
+  assert.match(advance.textContent,/Verify the expanded workflow/);
+  assert.equal(ui.get('discovery-action').children[0].textContent,advance.textContent);
+  const restored=excursion({triage:ui.state().triage});
+  await nextStep(restored,'Begin Scenario Triage');
+  const form=triageForm(restored);
+  assert.equal(form.rows[0][1].dataset.status,'saved');
+  const calls=[];
+  restored.sandbox.fetch=async(url,opts)=>{
+    calls.push(JSON.parse(opts.body));
+    return Response.json({workflow:restored.state().diagram,rules:[],criteria:[]});
+  };
+  await form.fire(form.advance);
+  assert.deepEqual(calls.map(c=>c.phase),['expanded-workflow']);
+  assert.deepEqual(calls[0].context.scenarios.map(s=>s.answer),['','Discard','Warn and require explicit confirmation']);
+  assert.ok(restored.state().expansion?.verified,restored.get('diagnostic-status').textContent);
+});
+test('A failed decision save leaves the answer editable, not counted or labelled saved, and allows retry',async()=>{
+  const ui=excursion({triage:travelTriage()});
+  await nextStep(ui,'Begin Scenario Triage');
+  const {rows,inputs,progress,advance,fire,enter}=triageForm(ui);
+  ui.sandbox.athenaProjects.save=()=>{throw Error('storage full')};
+  enter(0,'Discard');
+  fire(rows[0][0]);
+  assert.equal(inputs[0].value,'Discard');
+  assert.match(rows[0][1].textContent,/not saved/);
+  assert.match(progress.textContent,/0 of 2/);
+  assert.equal(advance.textContent,'Next: SC-03');
+  ui.sandbox.athenaProjects.save=()=>{};
+  fire(rows[0][0]);
+  assert.equal(ui.state().triage.scenarios[2].answer,'Discard');
+  fire(rows[0][0]);
+  assert.match(rows[0][1].textContent,/saved/);
+  enter(0,'');
+  fire(inputs[0],'change');
+  assert.match(progress.textContent,/0 of 2/);
+  assert.match(rows[0][1].textContent,/cleared/);
+});
+
+function answeredExcursion() {
+  const triage=travelTriage();
+  triage.scenarios[2].answer='Discard';
+  triage.scenarios[3].answer='Warn and require explicit confirmation';
+  return excursion({triage,turns:[{speaker:'Athena',message:'Would you prefer separate diagrams for these alternative paths?'}]});
+}
+const excursionBranches = {
+  title:'Booking an excursion',openDecisions:['Save partial booking?','Allow a duplicate?'],exclusions:[],
+  steps:['Request excursion','Customer continues?','Abandoned booking discarded','Duplicate booking?','Warn and request confirmation',
+    'Customer confirms duplicate?','Request cancelled','Confirm booking','Booking confirmed'].map((label,i)=>({
+      label,role:'Travel company',kind:[1,3,5].includes(i)?'decision':[2,6,8].includes(i)?'outcome':'activity'})),
+  edges:[[1,2],[2,3,'No'],[2,4,'Yes'],[4,5,'Duplicate'],[4,8,'Unique'],[5,6],[6,7,'No'],[6,8,'Yes'],[8,9]]
+    .map(([from,to,label=''])=>({from,to,label}))
+};
+test('Chat uses the same expansion as Verify with only retained answers, not a new successful-path conversation',async()=>{
+  for(const message of ['Update the diagram','Can you please update the diagram?',
+    'No, include the alternative paths in the diagram','Update the diagram with the exceptions and alternative paths','Please update the workflow to reflect the scenarios.',
+    'Verify the expanded workflow and business rules']) {
+    const ui=answeredExcursion(),original=ui.state().diagram,requests=[];
+    ui.input.value=message;
+    await ui.submit(async(url,opts)=>{
+      requests.push(JSON.parse(opts.body));
+      return Response.json({workflow:excursionBranches,rules:[],criteria:[]});
+    });
+    assert.deepEqual(requests.map(r=>r.phase),['expanded-workflow'],message);
+    assert.deepEqual(requests[0].context.scenarios.map(s=>s.answer),['','Discard','Warn and require explicit confirmation']);
+    assert.equal(ui.state().diagram,original);
+    assert.equal(ui.state().confirmedRevision,4);
+    assert.ok(ui.state().expansion?.verified,ui.get('diagnostic-status').textContent);
+    assert.equal(ui.state().expansion.workflow.steps.length,9);
+    assert.equal(ui.state().turns.at(-2).message,message);
+    assert.match(ui.state().turns.at(-1).message,/expanded workflow/);
+    assert.equal(ui.input.value,'');
+    await nextStep(ui,'Update the diagram');
+    assert.equal(ui.state().expansion.workflow.steps.length,9);
+  }
+});
+test('An expansion request names the missing decision and never silently approves an older revision',async()=>{
+  for(const [rev,expected] of [[4,/SC-03.*Save partial booking/],[3,/earlier workflow/]]) {
+    const ui=excursion({triage:{...travelTriage(),workflowRevision:rev}});
+    assert.match(await nextStep(ui,'Update the diagram'),expected);
+    assert.equal(ui.state().expansion,undefined);
+    assert.equal(ui.state().triage.confirmed,false);
+  }
+});
+test('Questions, conditions, negation and specific edits are not requests to approve Scenario Triage',async()=>{
+  for(const message of ['Do not update the diagram','Should we update the diagram?', 'How do I update the diagram?',
+    'Update the diagram only if the customer agrees','Update the diagram to rename Select excursion to Choose tour']) {
+    const ui=answeredExcursion(),requests=[];
+    ui.input.value=message;
+    await ui.submit(async(url,opts)=>{
+      requests.push(JSON.parse(opts.body).phase);
+      return Response.json({reply:'No edit.',workflow:null});
+    });
+    assert.deepEqual(requests,['workflow'],message);
+    assert.equal(ui.state().expansion,undefined);
+  }
+});
+test('An expansion failure restores the chat command, leaves triage intact and shows the error outside Tasks',async()=>{
+  const ui=answeredExcursion(),original=ui.state().triage;
+  ui.input.value='Update the diagram';
+  await ui.submit(async()=>Response.json({error:'Please retry later'},{status:502}));
+  assert.equal(ui.state().triage,original);
+  assert.equal(ui.state().expansion,undefined);
+  assert.equal(ui.input.value,'Update the diagram');
+  assert.match(ui.get('diagnostic-status').textContent,/Please retry later/);
+});
+
+test('A retained fallback cannot silently pass verification as a changed diagram; the shortcut retries expansion',async()=>{
+  const ui=answeredExcursion(),calls=[];
+  ui.input.value='Update the diagram';
+  await ui.submit(async(url,opts)=>{
+    calls.push(JSON.parse(opts.body).phase);
+    return Response.json({workflow:ui.state().diagram,workflowKept:true,criteria:[],rules:[]});
+  });
+  assert.equal(ui.state().expansion.verified,false);
+  assert.match(ui.state().turns.at(-1).message,/kept the original diagram/);
+  ui.sandbox.fetch=async(url,opts)=>{
+    calls.push(JSON.parse(opts.body).phase);
+    return Response.json({workflow:excursionBranches,rules:[],criteria:[]});
+  };
+  await ui.get('discovery-action').children[0].listeners.click[0]();
+  assert.deepEqual(calls,['expanded-workflow','expanded-workflow']);
+  assert.equal(ui.state().expansion.verified,true);
+  assert.equal(ui.state().expansion.workflow.steps.length,9);
+});
