@@ -71,12 +71,14 @@ import { workflowIssue } from './workflow-integrity.js';
 
   // Only the capability and workflow editors use the original editing requests.
   let promptView = null;
-  const responses = new Map();
+  const screenTurns = new Map();
+  const screenStatus = new Map();
   const pendingPrompts = new Set();
   function showPrompt(screen, native=false, hint='') {
     const key = JSON.stringify([activeProject().id,activeArea,
       activeArea==='problem' ? (showUseCaseDiagram ? useCaseCapabilityId : selectedProblem()?.id) : null,screen]);
     if (promptView?.key!==key) {
+      toggleTasks(false);
       if (promptView) inputDrafts.set(promptView.key,promptField.value);
       promptField.value=inputDrafts.get(key) || '';
     }
@@ -84,7 +86,9 @@ import { workflowIssue } from './workflow-integrity.js';
     promptForm.hidden=false;
     promptField.rows=4;
     if (!native) promptField.placeholder=hint || 'Ask about this screen or suggest a change…';
-    byId('view-answer').textContent=responses.get(key) || '';
+    byId('view-answer').textContent = screenStatus.get(key) || '';
+    if (!native) renderConversation(screenTurns.get(key));
+    else if (screen === 'workflow') renderConversation(problemState().turns);
   }
   promptForm.addEventListener('submit',async event=>{
     if (!promptView || promptView.native) return;
@@ -95,17 +99,17 @@ import { workflowIssue } from './workflow-integrity.js';
     if (requesting || pendingPrompts.has(key)) return;
     if (!message) { byId('view-answer').textContent='Type a question or describe the change you want.'; return; }
     const reply=text=>{
-      responses.set(key,text);
+      screenStatus.set(key,text);
       if (promptView?.key===key) byId('view-answer').textContent=text;
     };
     if(screen==='mockup' && /^(?:please\s+)?(?:rebuild|regenerate|redraw|recreate|refresh|build)\b/i.test(message)){
-      responses.delete(key);
+      reply('');
       promptField.value='';
       if(!await buildMockup(problemState(),message)) promptField.value=message;
       return;
     }
     if (screen==='report:mockup' && window.reportModels.command?.(message)) {
-      responses.delete(key);
+      reply('');
       return;
     }
     if (!accessField.value) {reply('Enter your AI access code in Project settings. Your message is still here.');return;}
@@ -116,7 +120,7 @@ import { workflowIssue } from './workflow-integrity.js';
     const context={screen, ...(activeArea==='problem' && !showUseCaseDiagram && selectedProblem()?.type!=='Reporting' ?
       {selectedModels:problemState().enabledModels ?? defaults,...storyContext(problemState())}:{}), useCase:showUseCaseDiagram ? null : useCaseName(selectedProblem()),
       visibleText:pendingArea.innerText.slice(0,24000), fields:JSON.stringify(fields).slice(0,16000),
-      previousReply:responses.get(key)?.slice(0,3000)};
+      previousReply:screenTurns.get(key)?.at(-1)?.message.slice(0,3000)};
     pendingPrompts.add(key);
     reply('Athena is reviewing this screen…');
     promptField.value='';
@@ -124,7 +128,13 @@ import { workflowIssue } from './workflow-integrity.js';
       const result=await askAthena({method:'POST',
         headers:{'Content-Type':'application/json','X-Athena-Access-Code':accessField.value},
         body:JSON.stringify({phase:'screen-guidance',message,context})});
-      reply(result.reply);
+      const turns = [...(screenTurns.get(key) ?? []), {speaker:'You',message}, {speaker:'Athena',message:result.reply}];
+      screenTurns.set(key,turns);
+      reply('');
+      if (promptView?.key===key) {
+        renderConversation(turns);
+        revealConversation();
+      }
     } catch (error) {
       reply(error.message);
       if (promptView?.key===key) {if (!promptField.value) promptField.value=message;}
@@ -461,7 +471,9 @@ import { workflowIssue } from './workflow-integrity.js';
   function resetProject() {
     designChoices.clear();previousDesigns.clear();
     inputDrafts.clear();
-    responses.clear();
+    screenTurns.clear();
+    screenStatus.clear();
+    toggleTasks(false);
     promptView=null;
     editingWorkflow = false;
     relatedView = 'workflow';
@@ -1648,7 +1660,7 @@ import { workflowIssue } from './workflow-integrity.js';
     section.id = view + '-questions';
     section.className = 'related-model-questions';
     section.append(element('h3', 'Open ' + view + ' questions'),
-      element('p', 'Answer the questions you can, then select Update model in the task list.'));
+      element('p', 'Answer the questions you can, then select Update model under Tasks beside Ask Athena.'));
     const itemId = selectedProblem()?.id;
     for (const question of model.openQuestions) {
       const key = decisionKey(question);
@@ -2677,7 +2689,7 @@ import { workflowIssue } from './workflow-integrity.js';
     section.tabIndex = -1;
     section.append(element('h3', 'Expanded workflow · ' + (expansion.verified ? 'Verified' : 'Draft'), 'workflow-expansion-heading'));
     if (expansion.workflowKept && !expansion.verified) {
-      section.append(element('p', 'Athena kept the confirmed diagram and drafted the rules and criteria below. Check the scenario paths, then select Verify the expanded workflow and business rules in BA tasks.',
+      section.append(element('p', 'Athena kept the confirmed diagram and drafted the rules and criteria below. Check the scenario paths, then select Verify the expanded workflow and business rules under Tasks beside Ask Athena.',
         'workflow-expansion-status'));
     } else if (expansion.updatedAt && !expansion.decisionsPending) {
       const status = element('p', expansion.diagramChanged
@@ -4015,6 +4027,7 @@ import { workflowIssue } from './workflow-integrity.js';
     intake.hidden = !isProblem || !!state.brief;
     byId('workflow-tasks').hidden = !isProblem && !isCapability && !isMockups && !isRelatedModel;
     byId('mandatory-tasks').hidden = !hasDetail || specialist;
+    byId('task-toggle').hidden = !hasDetail && !isCapability;
     if (hasDetail && !specialist) renderMandatoryTasks(state);
     if (isProblem) renderTasks(state);
     if (isCapability) renderCapabilityTasks();
@@ -4073,8 +4086,6 @@ import { workflowIssue } from './workflow-integrity.js';
       const confirmed = state.confirmedRevision === state.revision && !workflowIssue(state.diagram);
       header.append(element('p', (confirmed ? 'Confirmed' : 'Draft') + ' · Revision ' + state.revision));
     }
-    const lastReply = state.turns?.findLast(turn => turn.speaker === 'Athena');
-    if (lastReply) header.append(element('p', lastReply.message, 'workflow-reply'));
     workspace.append(header);
     if (state.diagram) {
       const expansion = currentExpansion(state);
@@ -4106,12 +4117,6 @@ import { workflowIssue } from './workflow-integrity.js';
     }
 
     if (triageOpen) workspace.append(renderTriage(state));
-    if (state.turns?.length) {
-      const history = element('details', '', 'workflow-notes');
-      history.append(element('summary', 'Full conversation'));
-      for (const turn of state.turns) history.append(element('p', turn.speaker + ': ' + turn.message));
-      workspace.append(history);
-    }
     return true;
   }
 
@@ -4229,7 +4234,8 @@ import { workflowIssue } from './workflow-integrity.js';
         promptField.value = '';
         render();
       }
-      banner.textContent = handoff.reply;
+      banner.textContent = handoff.diagram ? '' : handoff.reply;
+      if (handoff.diagram) revealConversation();
       return;
     }
     if (!accessField.value) {
@@ -4264,11 +4270,7 @@ import { workflowIssue } from './workflow-integrity.js';
         ...(changed ? { diagram, revision: state.revision + 1, confirmedRevision: null } : {}),
         turns: [...(state.turns ?? []), { speaker: 'You', message }, { speaker: 'Athena', message: result.reply }] };
       saved = saveProblem(problemSituation, previous);
-      if (saved) {
-        banner.textContent = '';
-        // The diagram header can be off-screen. Also show the reply next to Send.
-        responses.set(viewKey, result.reply);
-      }
+      if (saved) banner.textContent = '';
     } catch (error) {
       banner.textContent = error.message;
     } finally {
@@ -4281,8 +4283,8 @@ import { workflowIssue } from './workflow-integrity.js';
       byId('diagnostic-send').disabled = false;
       render();
       if (!inline && promptView?.key === viewKey) {
-        const notice = saved ? byId('view-answer') : banner;
-        notice.scrollIntoView({ block: 'nearest' });
+        if (saved) revealConversation();
+        else banner.scrollIntoView({ block: 'nearest' });
       }
       if (inline && problemState() === (saved ? problemSituation : state)) {
         const feedback = document.querySelector('.workflow-decisions [role="status"]');

@@ -14,7 +14,9 @@ function app(workflow = false) {
   const node = () => ({
     hidden: true, open:false, elements: [], options: [], value:'', textContent:'', dataset:{}, style:{}, listeners:{},
     classList:{ add(){},remove(){},toggle(){} },querySelectorAll:()=>[], querySelector:()=>null,
-    before(){},after(){},append(){},replaceChildren(){},focus(){},setAttribute(){},scrollIntoView(){ this.scrolled=true; },
+    children:[],attributes:{},before(){},after(){},
+    append(...items){this.children.push(...items);},replaceChildren(...items){this.children=items;},
+    focus(){},setAttribute(name,value){this.attributes[name]=value;},scrollIntoView(){ this.scrolled=true; },
     addEventListener(name,fn){ (this.listeners[name] ??= []).push(fn); }
   });
   function get(id) {
@@ -56,7 +58,8 @@ test('A closed diagnostic summary opens on a conversational answer without a roo
   assert.equal(get('diagnostic-summary').open,true);
   assert.equal(get('diagnostic-summary').hidden,false);
   assert.equal(get('diagnostic-reply').textContent,'Identify the system.\n\n'+question);
-  assert.equal(get('diagnostic-reply').scrolled,true);
+  assert.equal(get('latest-turn').scrolled,true);
+  assert.equal(get('latest-turn').children[0].children[1].textContent,question);
   get('diagnostic-summary').open=false;
   input.value='Continue';
   await submit(async()=>Response.json({reply:question,root:null,openQuestion:question}));
@@ -84,8 +87,8 @@ test('A workflow clarification appears beside Send without a diagram',async()=>{
   const {get,input,submit}=app(true);
   input.value='Book an excursion';
   await submit(async()=>Response.json({reply:question,workflow:null}));
-  assert.equal(get('view-answer').textContent,question);
-  assert.equal(get('view-answer').scrolled,true);
+  assert.equal(get('latest-turn').children[0].children[1].textContent,question);
+  assert.equal(get('latest-turn').scrolled,true);
   assert.equal(input.value,'');
 });
 test('A bad graph from a stale server is not saved, and the corrected success path renders on retry',async()=>{
@@ -106,6 +109,96 @@ test('A bad graph from a stale server is not saved, and the corrected success pa
   workflow.edges[1].label='';
   workflow.steps[1]={role:'Company',label:'Show options',kind:'activity'};
   await submit(async()=>Response.json({reply:'Please review the draft.',workflow}));
-  assert.equal(get('view-answer').textContent,'Please review the draft.');
+  assert.equal(get('latest-turn').children[0].children[1].textContent,'Please review the draft.');
   assert.equal(vm.runInContext('diagnosticState.problemSituations[0].state.revision',sandbox),1);
+});
+
+function content(node) {
+  return node.textContent + node.children.map(content).join('');
+}
+for(const workflow of [false,true]) {
+  test((workflow?'Discovery':'Capability')+': latest question first, full reverse history, original API order and no stale reply cue',async()=>{
+    const {get,input,submit,sandbox}=app(workflow);
+    const reply = (text,openQuestion='') => async()=>Response.json({reply:text,workflow:null,root:null,openQuestion});
+    const first = 'Describe the booking process.';
+    input.value=first;
+    await submit(reply('I understand the aim. '+question));
+    assert.equal(get('diagnostic-history').hidden,false);
+    assert.equal(get('message-label').textContent,'Your reply');
+    assert.match(content(get('latest-turn')),/Your turn/);
+    assert.equal(get('latest-turn').children[0].children[1].textContent,question);
+    assert.ok(content(get('latest-turn')).endsWith('I understand the aim.'));
+    get('diagnostic-transcript').scrollTop=540;
+    input.value='Excursions';
+    await submit(async(url,opts)=>{
+      const history=JSON.parse(opts.body).context.turns;
+      assert.deepEqual(history.map(t=>t.speaker),['You','Athena']);
+      assert.equal(history[0].message,first);
+      return Response.json({reply:'No decisions outstanding.',workflow:null,root:null,openQuestion:''});
+    });
+    assert.equal(get('diagnostic-transcript').scrollTop,0);
+    assert.equal(content(get('latest-turn')),'AthenaNo decisions outstanding.');
+    assert.equal(get('message-label').textContent,'Your message');
+    assert.deepEqual(get('earlier-turns').children.map(content),['YouExcursions','AthenaI understand the aim. '+question,'You'+first]);
+    assert.equal(vm.runInContext(workflow?'diagnosticState.problemSituations[0].state.turns[0].message':'diagnosticState.turns[0].message',sandbox),first);
+  });
+}
+test('Use-case changes hide stale questions and reset the task menu',()=>{
+  const {get,sandbox}=app(true);
+  const toggle=get('task-toggle');
+  assert.equal(toggle.hidden,false);
+  toggle.listeners.click[0]();
+  assert.equal(get('task-menu').hidden,false);
+  assert.equal(toggle.attributes['aria-expanded'],'true');
+  vm.runInContext("diagnosticState.problemSituations[0].state.turns=[{speaker:'Athena',message:'Which actor?'}]; athenaWorkflow.render()",sandbox);
+  assert.equal(get('message-label').textContent,'Your reply');
+  vm.runInContext("diagnosticState.problemSituations.push({id:'other',name:'Second',state:{brief:'',revision:0,diagram:null,confirmedRevision:null,turns:[]}}); diagnosticState.activeProblemId='other'; athenaWorkflow.render()",sandbox);
+  assert.equal(get('task-menu').hidden,true);
+  assert.equal(get('diagnostic-history').hidden,true);
+  assert.equal(get('latest-turn').children.length,0);
+  assert.equal(get('message-label').textContent,'Your message');
+  assert.equal(get('earlier-turns').children.length,0);
+  vm.runInContext("diagnosticState.activeProblemId='case'; athenaWorkflow.render()",sandbox);
+  assert.match(content(get('latest-turn')),/Which actor/);
+  assert.equal(get('task-menu').hidden,true);
+});
+test('Saved conversations render safely without turning pasted markup into HTML',()=>{
+  const {sandbox,get}=app();
+  const message='<b>Review & reply</b>';
+  sandbox.renderConversation([{speaker:'You',message:'What?'},{speaker:'Athena',message}],question);
+  assert.equal(content(get('latest-turn')).split(question).length,2);
+  assert.equal(get('latest-turn').children[0].children.at(-1).textContent,message);
+  assert.equal(get('latest-turn').children[0].children.at(-1).children.length,0);
+  assert.equal(content(get('earlier-turns')),'YouWhat?');
+});
+test('The always-visible transcript follows Send in the sidebar, not the diagnostic summary',()=>{
+  const html=source('index.html');
+  const ids=['task-menu','workflow-task-list','mandatory-task-list','diagnostic-prompt','diagnostic-send','diagnostic-history','diagnostic-transcript','latest-turn','earlier-turns','workflow-edit-controls'];
+  const indexes=ids.map(id=>html.indexOf('id="'+id+'"'));
+  assert.ok(indexes.every((index,i)=>index>=0 && (!i || indexes[i-1]<index)));
+  assert.match(html,/<div id="task-menu" hidden>/);
+  assert.ok(indexes.at(-1)<html.indexOf('</aside>'));
+  assert.equal(html.match(/id="diagnostic-transcript"/g).length,1);
+  assert.doesNotMatch(source('workflow-discovery.js'),/['"]Full conversation['"]/i);
+});
+test('Questions from the user and older Athena turns do not mark the current answer as waiting',()=>{
+  const {sandbox,get}=app();
+  const turns=[{speaker:'Athena',message:'What is the trigger?'},{speaker:'You',message:'Could it be a phone call?'}];
+  sandbox.renderConversation(turns);
+  assert.equal(get('message-label').textContent,'Your message');
+  assert.doesNotMatch(content(get('latest-turn')),/Your turn/);
+  sandbox.renderConversation([...turns,{speaker:'Athena',message:'Who calls?\nWho takes the call?'}]);
+  assert.match(content(get('latest-turn')),/Your turn/);
+  assert.ok(content(get('latest-turn')).endsWith('Who calls?\nWho takes the call?'));
+  sandbox.renderConversation([]);
+  assert.equal(get('diagnostic-history').hidden,true);
+});
+test('Project change clears the diagnostic transcript even when the last view had a question',()=>{
+  const {sandbox,get}=app();
+  vm.runInContext("diagnosticState.turns=[{speaker:'Athena',message:'Which owner?'}];renderDiagnostic()",sandbox);
+  assert.match(content(get('latest-turn')),/Which owner/);
+  vm.runInContext("diagnosticState={turns:[],root:null,rootApproved:false,draft:null,approved:null};renderDiagnostic()",sandbox);
+  assert.equal(get('diagnostic-history').hidden,true);
+  assert.equal(content(get('latest-turn')),'');
+  assert.equal(get('message-label').textContent,'Your message');
 });

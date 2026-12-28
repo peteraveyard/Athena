@@ -139,11 +139,77 @@ function renderCheckpoint(phase) {
   container.append(form);
 }
 
+const taskMenu = byId('task-menu');
+const taskToggle = byId('task-toggle');
+function toggleTasks(open) {
+  taskMenu.hidden = !open;
+  taskToggle.setAttribute('aria-expanded', String(open));
+}
+taskToggle.addEventListener('click', () => toggleTasks(taskMenu.hidden));
+taskMenu.addEventListener('keydown', event => {
+  if (event.key === 'Escape') { toggleTasks(false); taskToggle.focus(); }
+});
+promptForm.addEventListener('focusin', () => toggleTasks(false));
+
+// Keep project storage and the API in chronological order. Only the display runs backwards.
+function renderConversation(turns = [], openQuestion = '') {
+  const latest = turns.at(-1);
+  const fromAthena = latest?.speaker === 'Athena';
+  let message = latest?.message.trim() || '';
+  let question = fromAthena ? openQuestion?.trim() : '';
+  if (question && !message.includes(question)) message = [message, question].filter(Boolean).join('\n\n');
+  if (fromAthena && !question) {
+    // Keep a group of related questions together. A long answer must not bury the question.
+    const lines = message.split(/\n+/);
+    const questions = lines.filter(line => line.includes('?'));
+    if (questions.length === 1) {
+      const parts = questions[0].split(/(?<=[.!])\s+/);
+      question = parts.find(part => part.includes('?'))?.trim() || '';
+    }
+  }
+  const waiting = fromAthena && (!!question || message.includes('?'));
+  byId('message-label').textContent = waiting ? 'Your reply' : 'Your message';
+  diagnosticHistory.hidden = !turns.length;
+  function entry(turn, current) {
+    const row = document.createElement('div');
+    const name = document.createElement('strong');
+    name.textContent = turn.speaker;
+    row.className = 'chat-turn';
+    if (turn.speaker !== 'Athena') row.setAttribute('data-user','');
+    row.append(name);
+    if (current && waiting) {
+      row.className += ' needs-reply';
+      const cue = document.createElement('span');
+      cue.textContent = 'Your turn';
+      name.append(cue);
+    }
+    const body = document.createElement('p');
+    body.textContent = current ? message : turn.message;
+    if (current && question) {
+      const focus = document.createElement('p');
+      focus.className = 'question';
+      focus.textContent = question;
+      row.append(focus);
+      body.textContent = message.replace(question, '').trim();
+    }
+    if (body.textContent) row.append(body);
+    return row;
+  }
+  byId('latest-turn').replaceChildren(...(latest ? [entry(latest, true)] : []));
+  byId('earlier-turns').replaceChildren(...turns.slice(0,-1).reverse().map(turn => entry(turn, false)));
+  transcript.scrollTop = 0;
+}
+
+function revealConversation() {
+  toggleTasks(false);
+  transcript.scrollTop = 0;
+  byId('latest-turn').scrollIntoView({ block:'nearest' });
+}
+
 function renderDiagnostic() {
   if (window.athenaWorkflow?.render()) return;
   const { turns, root, rootApproved, draft, approved } = diagnosticState;
   diagnosticSummary.hidden = !turns.length && !root;
-  diagnosticHistory.hidden = !turns.length;
   const phase = diagnosticPhase(diagnosticState);
   diagnosticStage.textContent = approved ? 'Capability model approved'
     : phase === 'baseline' ? 'Check the existing capability baseline'
@@ -158,14 +224,7 @@ function renderDiagnostic() {
     diagnosticReply.textContent = [diagnosticReply.textContent, diagnosticState.openQuestion.trim()].filter(Boolean).join('\n\n');
   }
   renderCheckpoint(phase);
-  transcript.replaceChildren();
-  for (const turn of diagnosticState.turns) {
-    const line = document.createElement('p');
-    const speaker = document.createElement('strong');
-    speaker.textContent = turn.speaker + ' ';
-    line.append(speaker, turn.message);
-    transcript.append(line);
-  }
+  renderConversation(turns, phase === 'root' ? diagnosticState.openQuestion : '');
 
   rootForm.hidden = !diagnosticState.root || diagnosticState.rootApproved;
   rootForm.replaceChildren();
@@ -391,7 +450,7 @@ promptForm.addEventListener('submit', async event => {
     renderDiagnostic();
     if (replySaved && !diagnosticSummary.hidden) {
       diagnosticSummary.open = true;
-      diagnosticReply.scrollIntoView({ block: 'nearest' });
+      revealConversation();
     }
   }
 });

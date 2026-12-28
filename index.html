@@ -26,8 +26,6 @@
 .workspace-sidebar textarea,.workspace-sidebar input{color:#172239;background:#fff}
 .workspace-sidebar textarea{resize:vertical}
 .workspace-sidebar p{color:#d5ddf0;font-size:13px}
-.workspace-sidebar .transcript:empty{display:none}
-.workspace-sidebar .transcript{max-height:16rem}
 .diagnostic-results{display:grid;gap:16px;margin-bottom:18px}
 .diagnostic-results:not(:has(> :not([hidden]))){display:none}
 .diagnostic-results form{min-width:0}
@@ -36,9 +34,31 @@
 .diagnostic-summary[open]>summary{margin-bottom:10px}
 #diagnostic-stage{font-size:14px;font-weight:650}
 #diagnostic-reply{white-space:pre-wrap;overflow-wrap:anywhere;margin:10px 0}
-#diagnostic-history{margin-top:14px}
-#diagnostic-history summary{cursor:pointer;font-weight:600}
-#diagnostic-history .transcript{margin:12px 0 0}
+.ask-heading{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-bottom:12px}
+.ask-heading h2{margin:0;font-size:20px}
+#task-toggle{font-size:13px;font-weight:600;padding:6px 10px}
+#task-toggle::after{content:" ▾"}
+#task-toggle[aria-expanded=true]::after{content:" ▴"}
+#task-menu:not([hidden]){margin-bottom:14px;overflow-wrap:anywhere}
+#task-menu #workflow-tasks,#task-menu #mandatory-tasks{margin-top:10px}
+#diagnostic-status:empty{display:none}
+#diagnostic-history{margin-top:14px;border-top:1px solid #53617c;padding-top:12px}
+#conversation-title{font-size:14px;margin:0 0 10px;color:#d5ddf0}
+#diagnostic-transcript{overflow:auto;max-height:clamp(13rem,calc(100dvh - 370px),40rem);scrollbar-gutter:stable;scrollbar-color:#8292ae transparent;padding-right:5px}
+#diagnostic-transcript:focus-visible{outline:2px solid #c0afff;outline-offset:3px}
+.chat-turn{overflow-wrap:anywhere;line-height:1.5;padding:11px 2px;border-top:1px solid #43516d}
+.chat-turn strong{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:13px;color:#cabaff}
+.chat-turn strong span{font-weight:700;font-size:12px;color:#402a05;background:#ffdc88;padding:2px 8px;border-radius:5px}
+.chat-turn p{white-space:pre-wrap;margin-top:5px}
+.chat-turn[data-user] strong{color:#b7c4de}
+#latest-turn .chat-turn{background:#283956;border:0;border-radius:7px;padding:10px 12px}
+#latest-turn strong,#latest-turn p{color:white}
+#latest-turn .needs-reply{border-left:3px solid #ffdc88}
+#diagnostic:has(#diagnostic-send:disabled) .needs-reply strong span{display:none}
+#latest-turn .question{font-size:14px;color:#ffe6ab;font-weight:650}
+#diagnostic:has(.needs-reply) #message-label{color:#ffe6ab}
+#diagnostic:has(.needs-reply) textarea{border-color:#ffdc88}
+@media(max-width:800px){#diagnostic-transcript{max-height:44dvh}}
 @media(min-width:801px){.shell{grid-template-columns:minmax(235px,300px) minmax(0,1fr)}}
 #workflow-workspace .workflow-top{padding:24px;border-bottom:1px solid #dce0eb}
 #project-areas{display:flex;gap:6px;padding:7px 24px;background:#e6ebf5;border-bottom:1px solid #c3cee2;overflow-x:auto}
@@ -53,7 +73,6 @@
 #workflow-intake{margin-bottom:14px}
 .workflow-top h2{margin:0 0 6px}
 .workflow-top p{white-space:pre-wrap}
-.workflow-top .workflow-reply{margin-top:12px}
 .workflow-notes{padding:20px 24px;display:grid;gap:14px}
 .workflow-notes h3{margin:0 0 6px;font-size:15px}
 .workflow-decisions{display:grid;gap:12px;max-width:850px}
@@ -340,14 +359,11 @@ dialog.version-log{width:min(720px,95vw)}
 <div class="shell">
 <aside class="workspace-sidebar">
 <section id="diagnostic" aria-labelledby="diagnostic-heading">
+<div class="ask-heading">
 <h2 id="diagnostic-heading">Ask Athena</h2>
-<p id="workflow-intake" hidden></p>
-<form id="diagnostic-prompt">
-<label>Your message<textarea id="diagnostic-message" rows="6" maxlength="4000" required placeholder="Describe the business you want to model."></textarea></label>
-<button class="primary" id="diagnostic-send">Send to Athena</button>
-</form>
-<p id="view-answer" role="status"></p>
-<p id="diagnostic-status" role="status" aria-atomic="true"></p>
+<button type="button" id="task-toggle" aria-controls="task-menu" aria-expanded="false" hidden>Tasks</button>
+</div>
+<div id="task-menu" hidden>
 <section id="workflow-tasks" aria-labelledby="workflow-tasks-title" hidden>
 <h3 id="workflow-tasks-title">BA tasks</h3>
 <ol id="workflow-task-list" class="sidebar-task-list" aria-live="polite"></ol>
@@ -355,6 +371,21 @@ dialog.version-log{width:min(720px,95vw)}
 <section id="mandatory-tasks" aria-labelledby="mandatory-tasks-title" hidden>
 <h3 id="mandatory-tasks-title">Mandatory tasks</h3>
 <ol id="mandatory-task-list" class="sidebar-task-list"></ol>
+</section>
+</div>
+<p id="workflow-intake" hidden></p>
+<form id="diagnostic-prompt">
+<label><span id="message-label">Your message</span><textarea id="diagnostic-message" rows="4" maxlength="4000" required placeholder="Describe the business you want to model."></textarea></label>
+<button class="primary" id="diagnostic-send">Send to Athena</button>
+</form>
+<p id="view-answer" role="status"></p>
+<p id="diagnostic-status" role="status" aria-atomic="true"></p>
+<section id="diagnostic-history" aria-labelledby="conversation-title" hidden>
+<h3 id="conversation-title">Conversation</h3>
+<div id="diagnostic-transcript" tabindex="0" role="region" aria-labelledby="conversation-title">
+<div id="latest-turn" aria-live="polite" aria-atomic="true"></div>
+<div id="earlier-turns"></div>
+</div>
 </section>
 <div id="workflow-edit-controls"></div>
 </section>
@@ -370,12 +401,8 @@ dialog.version-log{width:min(720px,95vw)}
 <details class="panel diagnostic diagnostic-summary" id="diagnostic-summary" aria-labelledby="diagnostic-summary-title" hidden>
 <summary id="diagnostic-summary-title">Diagnostic summary</summary>
 <p id="diagnostic-stage"></p>
-<p id="diagnostic-reply" aria-live="polite"></p>
+<p id="diagnostic-reply"></p>
 <div id="diagnostic-checkpoint"></div>
-<details id="diagnostic-history">
-<summary>Full conversation</summary>
-<div id="diagnostic-transcript" class="transcript"></div>
-</details>
 </details>
 <form class="panel diagnostic" id="diagnostic-root" hidden></form>
 <form class="panel diagnostic" id="diagnostic-model" hidden></form>
@@ -603,13 +630,13 @@ render();
 <button type="button" class="primary" id="handover-download">Download ZIP</button>
 </form>
 </dialog>
-<script src="diagnostic-ui.js?v=visible-replies-1"></script>
+<script src="diagnostic-ui.js?v=conversation-1"></script>
 <script src="project-storage.js?v=categories1"></script>
 <script src="capability-canvas.js?v=capability-links-1"></script>
 <script src="work-tickets.js?v=review1"></script>
 <script src="report-models.js?v=review1"></script>
 <script src="reporting.js?v=prompt1"></script>
-<script type="module" src="workflow-discovery.js?v=workflow-check-1"></script>
+<script type="module" src="workflow-discovery.js?v=conversation-1"></script>
 <script src="handover.js?v=panels1"></script>
 
 </body>
