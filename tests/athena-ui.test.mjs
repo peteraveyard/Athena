@@ -12,7 +12,7 @@ const question = 'Which business process are we looking at?';
 function app(workflow = false) {
   const nodes = new Map();
   const node = () => ({
-    hidden: true, open:false, elements: [], options: [], value:'', textContent:'', dataset:{}, style:{}, listeners:{},
+    hidden: true, open:false, readOnly:false, disabled:false, elements: [], options: [], value:'', textContent:'', dataset:{}, style:{}, listeners:{},
     classList:{ add(){},remove(){},toggle(){} },querySelectorAll:()=>[], querySelector:()=>null,
     children:[],attributes:{},before(){},after(){},
     append(...items){this.children.push(...items);},replaceChildren(...items){this.children=items;},
@@ -201,4 +201,102 @@ test('Project change clears the diagnostic transcript even when the last view ha
   assert.equal(get('diagnostic-history').hidden,true);
   assert.equal(content(get('latest-turn')),'');
   assert.equal(get('message-label').textContent,'Your message');
+});
+
+// Exercise the native editor, not a mocked chat route. Simulate only the saved project and network.
+function excursion(progress={}) {
+  const ui=app(true), {sandbox}=ui;
+  sandbox.athenaProjects={save(){},rootCanvasCapabilities:()=>[{id:'travel',name:'Manage excursions'}]};
+  const labels=['Request excursion','Select excursion','Confirm booking','Booking confirmed'];
+  const diagram={title:'Book excursion',openDecisions:[],exclusions:[],
+    steps:labels.map((label,i)=>({label,role:'Travel company',kind:i===3?'outcome':'activity'})),
+    edges:[1,2,3].map(from=>({from,to:from+1,label:''}))};
+  const state=()=>vm.runInContext('diagnosticState.problemSituations[0].state',sandbox);
+  Object.assign(state(),{diagram,brief:'Book an excursion',revision:4,confirmedRevision:4,
+    capabilityAssignment:{id:'travel',confirmed:true},...progress});
+  sandbox.athenaWorkflow.render();
+  return {...ui,state};
+}
+async function nextStep(ui,question='What next?') {
+  const original=ui.state();
+  let calls=0;
+  ui.input.value=question;
+  await ui.submit(async()=>{calls++;throw new Error('No model needed for navigation');});
+  const state=ui.state();
+  assert.equal(calls,0);
+  assert.equal(ui.input.value,'');
+  assert.equal(state.diagram,original.diagram);
+  assert.equal(state.revision,original.revision);
+  assert.equal(state.confirmedRevision,original.confirmedRevision);
+  assert.equal(state.triage,original.triage);
+  assert.equal(state.turns.at(-2).message,question);
+  return state.turns.at(-1).message;
+}
+test('After confirmation a neutral question leads directly to Scenario Triage without redrafting',async()=>{
+  const ui=excursion();
+  ui.get('diagnostic-code').value='';
+  for(const message of ['What next?', 'What should we do next, and why?', 'What is the next step?', 'I’ve confirmed the Blue-Sky workflow. What next?', 'OK Athena, what’s next?', 'Where do we go from here?']) {
+    const answer=await nextStep(ui,message);
+    assert.match(answer,/Scenario Triage/);
+    assert.doesNotMatch(answer,/stakeholders|implementation|assign to a capability/i);
+    assert.equal(ui.get('discovery-action').children[0].textContent,'Start Scenario Triage');
+  }
+  assert.equal(ui.state().triage,undefined);
+});
+test('Confirmation proactively guides the analyst. Only pressing Start generates candidates',async()=>{
+  const ui=excursion({confirmedRevision:null});
+  const find=(node,label)=>node.textContent===label ? node : (node.children||[]).map(child=>find(child,label)).find(Boolean);
+  const confirm=find(ui.get('workflow-edit-controls'),'Confirm workflow');
+  const requests=[];
+  ui.sandbox.fetch=async(url,opts)=>{
+    requests.push(JSON.parse(opts.body));
+    return Response.json({scenarios:[{title:'No seats',steps:[2],pathType:'Exception',condition:'Fully booked',
+      outcome:'Not booked',question:'Offer another date?'}]});
+  };
+  confirm.listeners.click[0]();
+  assert.equal(ui.state().confirmedRevision,4);
+  assert.match(ui.state().turns.at(-1).message,/Scenario Triage/);
+  assert.equal(requests.length,0);
+  const start=ui.get('discovery-action').children[0];
+  assert.equal(start.textContent,'Start Scenario Triage');
+  await start.listeners.click[0]();
+  assert.equal(requests.length,1);
+  assert.equal(requests[0].phase,'triage');
+  assert.equal(requests[0].context.confirmedRevision,4);
+  assert.ok(ui.state().triage,ui.get("diagnostic-status").textContent);assert.equal(ui.state().triage.scenarios.length,1);
+  assert.match(await nextStep(ui),/Offer another date/);
+  assert.equal(ui.get('discovery-action').children[0].textContent,'Review Scenario Triage');
+});
+test('A missing or removed capability is a prerequisite, not the end of discovery',async()=>{
+  for (const capabilityAssignment of [undefined,{id:'removed',confirmed:true}]) {
+    const ui=excursion({capabilityAssignment});
+    const reply=await nextStep(ui);
+    assert.match(reply,/Scenario Triage/); assert.match(reply,/Assign to a capability/);
+    assert.equal(ui.get('discovery-action').children[0].textContent,'Assign to a capability');
+    assert.equal(ui.state().capabilityAssignment,capabilityAssignment);
+  }
+});
+test('Current revision, open questions and stale scenarios take precedence over old confirmations',async()=>{
+  const ui=excursion({confirmedRevision:3});
+  assert.match(await nextStep(ui),/Confirm workflow/);
+  ui.state().diagram.openDecisions.push('Which travel company?');
+  assert.match(await nextStep(ui),/Which travel company/);
+  ui.state().diagram.openDecisions=[];
+  ui.state().confirmedRevision=4;
+  ui.state().triage={workflowRevision:3,confirmed:false,scenarios:[]};
+  assert.match(await nextStep(ui),/earlier workflow/);
+  assert.equal(ui.get('discovery-action').children[0].textContent,'Refresh scenarios');
+});
+test('A business question mentioning next goes to the analyst with the actual progress, not the navigation shortcut',async()=>{
+  const ui=excursion();
+  ui.input.value='What happens next if the booking is invalid?';
+  let context;
+  await ui.submit(async(url,opts)=>{
+    context=JSON.parse(opts.body).context;
+    return Response.json({reply:'Should the original booking be preserved?',workflow:null});
+  });
+  assert.equal(context.progress.nextStage,'triage');
+  assert.equal(context.progress.capability,'Manage excursions');
+  assert.equal(context.progress.revision,context.progress.confirmedRevision);
+  assert.equal(ui.state().turns.at(-1).message,'Should the original booking be preserved?');
 });

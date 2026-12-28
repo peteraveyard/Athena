@@ -530,7 +530,80 @@ import { workflowIssue } from './workflow-integrity.js';
     return { steps: nodes, edges: links };
   }
 
+  // Only bare navigation questions are local. A question about a particular step
+  // (e.g. "What happens next if payment fails?") still needs the analyst.
+  function asksForNextStep(message) {
+    const words = decisionKey(message.replace(/[’']/g, ''))
+      .replace(/^(?:(?:ok|okay|right|great|thanks|thank you|so|and|athena|please|now) +)*/, '')
+      .replace(/^(?:can|could|would) you (?:please )?(?:tell me |explain |suggest |advise )/, '')
+      .replace(/^(?:(?:i|we)(?:ve)? )?(?:have )?(?:now )?(?:confirmed|approved|completed) (?:the |my |this )?(?:blue sky |bluesky )?(?:scenario|workflow|diagram|happy path) (?:so |and |now )*/, '')
+      .replace(/(?: and why| please| now| athena| in the obsidian method| in this method)+$/, '');
+    return [
+      /^(?:what|whats|what is|what would be|what should be) (?:the |our |my )?next(?: (?:step|stage|phase|task|action|steps))?$/,
+      /^what (?:should|do|can|shall|would) (?:we|i|you) do (?:next|now)$/,
+      /^what (?:happens|comes) (?:next|now)$/,
+      /^where (?:do|should|can) (?:we|i) (?:go|start) (?:now|next|from here)$/,
+      /^how (?:do|should|can) (?:we|i) (?:proceed|continue|move forward)$/,
+      /^next(?: step| stage| steps)?$/
+    ].some(pattern => pattern.test(words));
+  }
+
+  function discoveryGuide(state) {
+    const focus = id => () => byId(id)?.focus();
+    const guide = (stage, reply, label, run) => ({ stage, reply, label, run });
+    if (!state.diagram) return guide('discovery', 'First, let’s establish the successful path. What should the person who starts this process receive at the end?');
+    const issue = workflowIssue(state.diagram);
+    if (issue) return guide('repair', 'Before Scenario Triage, we need to correct the workflow. ' + issue + ' Tell me how that path should end.');
+    if (state.diagram.openDecisions.length) return guide('questions',
+      'Before Scenario Triage, resolve the open workflow decisions and select Update workflow. ' + state.diagram.openDecisions[0],
+      'Review open decisions', focus('workflow-answer-1'));
+    if (!workflowReady(state)) return guide('confirm',
+      'Please check the current Blue-Sky workflow and select Confirm workflow if it is correct. Scenario Triage follows confirmation.',
+      'Review draft', focus('confirm-workflow'));
+    if (!canStartTriage(state)) return guide('assignment',
+      'The next stage is Scenario Triage. Your Blue-Sky workflow is confirmed. First, link this use case to the capability that owns it. Select Assign to a capability, then return to this use case to start Scenario Triage.',
+      'Assign to a capability', () => startCapabilityAssignment(state));
+    if (!state.triage) return guide('triage',
+      'Next is Scenario Triage. We’ll use your confirmed Blue-Sky workflow to identify alternatives, exceptions and boundary cases. Select Start Scenario Triage and I’ll propose a list for you to review. You decide which scenarios to keep and which rules apply.',
+      'Start Scenario Triage', () => openTriage(state));
+    if (state.triage.workflowRevision !== state.revision) return guide('refresh',
+      'Scenario Triage was based on an earlier workflow. Refresh the scenario backlog against the newly confirmed revision and check the previous decisions.',
+      'Refresh scenarios', () => openExpansion(state));
+    const pending = firstUnansweredScenario(state.triage);
+    if (pending) return guide('decision', 'Scenario Triage is under way. Review ' + pending.id + ' · ' + pending.title + ' and save the decision. ' + pending.question,
+      'Review Scenario Triage', () => openTriage(state));
+    if (!state.triage.scenarios.some(item => item.disposition === 'retained')) return guide('review',
+      'No scenarios are retained. Review Scenario Triage before expanding the workflow. Keep at least the successful path.',
+      'Review Scenario Triage', () => openTriage(state));
+    const expansion = currentExpansion(state);
+    if (expansion?.workflow?.openDecisions?.length || expansion?.decisionsPending) return guide('decisions',
+      'Resolve the outstanding decisions below the expanded workflow and review the updated paths.',
+      'Review decisions', showExpansion);
+    if (!expansion?.verified || !state.triage.confirmed || expansion.pendingRelatedModels?.length) {
+      const label = enabled(state,'rules') ? 'Verify the expanded workflow and business rules' : 'Verify the expanded workflow';
+      return guide('verify', 'Review the proposed scenarios and their outcomes in Scenario Triage. When you agree with them, select “' + label + '”.', label, () => openExpansion(state));
+    }
+    return guide('verified', 'Scenario Triage and workflow verification are complete. Review the acceptance criteria and impact assessment under Tasks before handover.');
+  }
+
+  function showDiscoveryAction(state) {
+    const host = byId('discovery-action');
+    host.replaceChildren();
+    if (!state.diagram || requesting) return;
+    const next = discoveryGuide(state);
+    if (!next.run || (!workflowReady(state) && !asksForNextStep(state.turns?.at(-2)?.message || ''))) return;
+    const action = element('button', next.label, 'primary');
+    action.type = 'button';
+    action.addEventListener('click', () => {
+      if (requesting || problemState() !== state || !window.athenaWorkflow.problemSelected()) return;
+      toggleTasks(false);
+      return discoveryGuide(state).run?.();
+    });
+    host.append(action);
+  }
+
   function renderTasks(state) {
+    showDiscoveryAction(state);
     const questionCount = state.diagram?.openDecisions.length ?? 0;
     const confirmed = !!state.diagram && !workflowIssue(state.diagram) && state.confirmedRevision === state.revision;
     const guide = message => () => { banner.textContent = message; };
@@ -4018,6 +4091,7 @@ import { workflowIssue } from './workflow-integrity.js';
     const specialist = hasDetail && ['Reporting', 'Non-functional'].includes(selectedProblem()?.type);
     const isProblem = hasDetail && !specialist && relatedView === 'workflow';
     const isCapability = activeArea === 'capability';
+    byId('discovery-action').replaceChildren();
     const workflowControls = byId('workflow-edit-controls');
     workflowControls.replaceChildren(...(isProblem ? [evaluationView(state, true)] : []));
     const isPending = !!activeArea && !isProblem && !isCapability;
@@ -4104,8 +4178,12 @@ import { workflowIssue } from './workflow-integrity.js';
         confirm.addEventListener('click', () => {
           if (requesting || problemState() !== state || workflowIssue(state.diagram)) return;
           const next = { ...state, confirmedRevision: state.revision };
+          if (!next.triage) next.turns = [...(state.turns ?? []),
+            { speaker: 'Athena', message: discoveryGuide(next).reply }];
           if (!saveProblem(next)) return;
+          banner.textContent = '';
           render();
+          if (!next.triage) revealConversation();
           if (next.triage && !next.diagram.openDecisions.length && assignedCapability(next)) openExpansion(next);
         });
         actions.append(confirm);
@@ -4226,6 +4304,18 @@ import { workflowIssue } from './workflow-integrity.js';
     const state = problemState();
     const expansion = currentExpansion(state);
     const displayed = expansion?.workflow ?? state.diagram;
+    // A request for guidance is not a correction or approval. Do not call the
+    // drafting model, invalidate the revision or generate a backlog on a question.
+    if (!inline && asksForNextStep(message)) {
+      const turns = [...(state.turns ?? []), { speaker:'You', message },
+        { speaker:'Athena', message:discoveryGuide(state).reply }];
+      if (!saveProblem({ ...state, turns })) return;
+      banner.textContent = '';
+      promptField.value = '';
+      render();
+      revealConversation();
+      return;
+    }
     const handoff = !inline && displayed && rewireHandoff(displayed, message, !!expansion);
     if (handoff) {
       if (handoff.diagram) {
@@ -4258,6 +4348,9 @@ import { workflowIssue } from './workflow-integrity.js';
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Athena-Access-Code': accessField.value },
         body: JSON.stringify({ phase: 'workflow', message, context: {
+          progress: { revision:state.revision, confirmedRevision:state.confirmedRevision,
+            capability:assignedCapability(state)?.name ?? null, scenarioRevision:state.triage?.workflowRevision ?? null,
+            nextStage:discoveryGuide(state).stage },
           brief: state.brief || message, turns: state.turns ?? [], diagram: state.diagram, evaluation: state.evaluation
         } })
       });

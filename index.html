@@ -55,6 +55,8 @@
 #latest-turn strong,#latest-turn p{color:white}
 #latest-turn .needs-reply{border-left:3px solid #ffdc88}
 #diagnostic:has(#diagnostic-send:disabled) .needs-reply strong span{display:none}
+#discovery-action:not(:empty){margin:9px 0 12px}
+#discovery-action button{width:100%;white-space:normal;font-size:14px;text-align:left}
 #latest-turn .question{font-size:14px;color:#ffe6ab;font-weight:650}
 #diagnostic:has(.needs-reply) #message-label{color:#ffe6ab}
 #diagnostic:has(.needs-reply) textarea{border-color:#ffdc88}
@@ -384,6 +386,7 @@ dialog.version-log{width:min(720px,95vw)}
 <h3 id="conversation-title">Conversation</h3>
 <div id="diagnostic-transcript" tabindex="0" role="region" aria-labelledby="conversation-title">
 <div id="latest-turn" aria-live="polite" aria-atomic="true"></div>
+<div id="discovery-action"></div>
 <div id="earlier-turns"></div>
 </div>
 </section>
@@ -636,7 +639,7 @@ render();
 <script src="work-tickets.js?v=review1"></script>
 <script src="report-models.js?v=review1"></script>
 <script src="reporting.js?v=prompt1"></script>
-<script type="module" src="workflow-discovery.js?v=conversation-1"></script>
+<script type="module" src="workflow-discovery.js?v=triage-guide-1"></script>
 <script src="handover.js?v=panels1"></script>
 
 </body>
