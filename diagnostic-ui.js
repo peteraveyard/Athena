@@ -153,6 +153,10 @@ function renderDiagnostic() {
     : root ? 'Root Definition ready for review' : 'Defining the Root Definition';
   diagnosticReply.textContent = turns.findLast(turn => turn.speaker === 'Athena' && (turn.phase ?? 'root') === phase)?.message ?? '';
 
+  if (phase === 'root' && diagnosticState.openQuestion?.trim() &&
+      !diagnosticReply.textContent.includes(diagnosticState.openQuestion.trim())) {
+    diagnosticReply.textContent = [diagnosticReply.textContent, diagnosticState.openQuestion.trim()].filter(Boolean).join('\n\n');
+  }
   renderCheckpoint(phase);
   transcript.replaceChildren();
   for (const turn of diagnosticState.turns) {
@@ -282,6 +286,29 @@ modelForm.addEventListener('submit', event => {
   }
 });
 
+// The deadline includes reading the response body. Restore the prompt on any failure.
+async function askAthena(options, limit = 70000) {
+  const controller = new AbortController();
+  const deadline = setTimeout(() => controller.abort(), limit);
+  try {
+    const response = await fetch('/api/diagnostic', { ...options, signal: controller.signal });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result?.error || 'Athena could not complete the request. Please retry.');
+    const answer = typeof result?.reply === 'string' ? result.reply.trim() : '';
+    const question = typeof result?.openQuestion === 'string' ? result.openQuestion.trim() : '';
+    const reply = [answer, question && !answer.includes(question) ? question : ''].filter(Boolean).join('\n\n');
+    if (!reply) throw new Error('No reply received. Your message has been kept. Please retry.');
+    return { ...result, reply };
+  } catch (error) {
+    if (controller.signal.aborted) throw new Error('Athena timed out. Your message has been kept. Please retry.');
+    if (error instanceof SyntaxError || error instanceof TypeError)
+      throw new Error('Athena could not read the server response. Your message has been kept. Please retry.');
+    throw error;
+  } finally {
+    clearTimeout(deadline);
+  }
+}
+
 promptForm.addEventListener('submit', async event => {
   event.preventDefault();
   if (requesting) return;
@@ -290,7 +317,7 @@ promptForm.addEventListener('submit', async event => {
     return;
   }
   const message = promptField.value.trim();
-  if (!message) return;
+  if (!message) { banner.textContent = 'Type a question or describe what you want to change.'; return; }
   if (!accessField.value) {
     banner.textContent = 'Open Project, enter your AI access code, then return here and click Send to Athena. Your message is still here.';
     return;
@@ -313,7 +340,7 @@ promptForm.addEventListener('submit', async event => {
   banner.textContent = 'Athena is working on your reply…';
 
   try {
-    const response = await fetch('/api/diagnostic', {
+    const result = await askAthena({
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Athena-Access-Code': accessField.value },
       body: JSON.stringify({
@@ -332,8 +359,6 @@ promptForm.addEventListener('submit', async event => {
         message
       })
     });
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.error);
     const next = {
       ...draft,
       turns: [...draft.turns, { speaker: 'You', message }, { speaker: 'Athena', message: result.reply, phase }]
@@ -357,13 +382,17 @@ promptForm.addEventListener('submit', async event => {
       banner.textContent = '';
     }
   } catch (error) {
-    banner.textContent = error instanceof SyntaxError ? 'Athena could not reach the server. Try again.' : error.message;
+    banner.textContent = error.message;
   } finally {
     requesting = false;
     if (!replySaved) promptField.value = pendingPrompt;
     promptField.readOnly = false;
     byId('diagnostic-send').disabled = false;
     renderDiagnostic();
+    if (replySaved && !diagnosticSummary.hidden) {
+      diagnosticSummary.open = true;
+      diagnosticReply.scrollIntoView({ block: 'nearest' });
+    }
   }
 });
 

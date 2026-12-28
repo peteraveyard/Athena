@@ -1,3 +1,5 @@
+import { workflowIssue } from './workflow-integrity.js';
+
 (() => {
   const workspace = byId('workflow-workspace');
   const intake = byId('workflow-intake');
@@ -90,7 +92,8 @@
     event.stopImmediatePropagation();
     const {key,screen}=promptView;
     const message=promptField.value.trim();
-    if (!message || requesting || pendingPrompts.has(key)) return;
+    if (requesting || pendingPrompts.has(key)) return;
+    if (!message) { byId('view-answer').textContent='Type a question or describe the change you want.'; return; }
     const reply=text=>{
       responses.set(key,text);
       if (promptView?.key===key) byId('view-answer').textContent=text;
@@ -118,11 +121,9 @@
     reply('Athena is reviewing this screen…');
     promptField.value='';
     try {
-      const response=await fetch('/api/diagnostic',{method:'POST',
+      const result=await askAthena({method:'POST',
         headers:{'Content-Type':'application/json','X-Athena-Access-Code':accessField.value},
         body:JSON.stringify({phase:'screen-guidance',message,context})});
-      const result=await response.json();
-      if (!response.ok || !result.reply?.trim()) throw Error(result.error || 'No reply received. Please retry.');
       reply(result.reply);
     } catch (error) {
       reply(error.message);
@@ -519,7 +520,7 @@
 
   function renderTasks(state) {
     const questionCount = state.diagram?.openDecisions.length ?? 0;
-    const confirmed = !!state.diagram && state.confirmedRevision === state.revision;
+    const confirmed = !!state.diagram && !workflowIssue(state.diagram) && state.confirmedRevision === state.revision;
     const guide = message => () => { banner.textContent = message; };
     const focusWorkflow = () => {
       const target = byId('confirm-workflow') ?? byId('workflow-title');
@@ -630,7 +631,7 @@
   }
 
   function workflowReady(state) {
-    return !!state.diagram && state.confirmedRevision === state.revision && !state.diagram.openDecisions.length;
+    return !!state.diagram && state.confirmedRevision === state.revision && !state.diagram.openDecisions.length && !workflowIssue(state.diagram);
   }
 
   function canStartTriage(state) {
@@ -2532,6 +2533,10 @@
     }
 
     const existing = currentExpansion(state);
+    if (existing && !refresh && workflowIssue(existing.workflow)) {
+      banner.textContent = 'The saved expansion needs correction. Review the scenario paths and regenerate it before verification.';
+      return;
+    }
     if (existing && !refresh && !existing.decisionsPending) {
       const pendingRelatedModels = existing.pendingRelatedModels ?? (existing.handoffEdited ? existingWorkflowModels(state) : []);
       const unanswered = firstUnansweredScenario(state.triage);
@@ -2584,7 +2589,9 @@
       const triage = { ...state.triage, confirmed: !pending };
       const decisionAnswers = existing?.decisionAnswers ?? [];
       const openDecisions = remainingExpansionDecisions(result.workflow, decisionAnswers, triage.scenarios);
-      const workflow = { ...result.workflow, openDecisions };
+      const workflow = validateDiagram({ ...result.workflow, openDecisions }, 24, 72);
+      const issue = workflowIssue(workflow);
+      if (issue) throw new Error(issue);
       const diagramChanged = !existing ||
         JSON.stringify([existing.workflow.steps, existing.workflow.edges]) !== JSON.stringify([workflow.steps, workflow.edges]);
       const previousWorkflow = state.expansion?.workflow;
@@ -3212,6 +3219,15 @@
 
   function diagramView(record, label, state, expansion) {
     const view = element('div');
+    // Read old files without mutating them. Flag unsafe drafts before approval.
+    const issue = workflowIssue(record);
+    if (issue) {
+      const warning = element('p', 'Review required: ' + issue +
+        (expansion ? ' Correct the connections or regenerate the expansion.' :
+          ' In Ask Athena, request a revised successful path. Check open questions before confirming.'), 'error');
+      warning.setAttribute('role', 'alert');
+      view.append(warning);
+    }
     const tools = element('div', '', 'workflow-edit-tools');
     const layoutType = expansion ? 'expanded' : 'blueSky';
     const layoutKey = workflowLayoutKey(record);
@@ -3313,8 +3329,8 @@
         const edges = edge ? record.edges.map((item, index) => index === connection.index ? replacement : item)
           : [...record.edges, replacement];
         updated = validateWorkflowConnections(record, edges, !!expansion);
-      } catch {
-        status.textContent = 'That connection would create a loop, disconnect a step, or exceed the diagram limit.';
+      } catch (error) {
+        status.textContent = error.message;
         return;
       }
       if (edge?.from === from && edge.to === to) {
@@ -4054,7 +4070,7 @@
     }
     header.append(evaluationView(state), relatedModelLinks());
     if (state.diagram) {
-      const confirmed = state.confirmedRevision === state.revision;
+      const confirmed = state.confirmedRevision === state.revision && !workflowIssue(state.diagram);
       header.append(element('p', (confirmed ? 'Confirmed' : 'Draft') + ' · Revision ' + state.revision));
     }
     const lastReply = state.turns?.findLast(turn => turn.speaker === 'Athena');
@@ -4073,9 +4089,9 @@
         const confirm = element('button', 'Confirm workflow', 'primary');
         confirm.type = 'button';
         confirm.id = 'confirm-workflow';
-        confirm.disabled = requesting;
+        confirm.disabled = requesting || !!workflowIssue(state.diagram);
         confirm.addEventListener('click', () => {
-          if (requesting || problemState() !== state) return;
+          if (requesting || problemState() !== state || workflowIssue(state.diagram)) return;
           const next = { ...state, confirmedRevision: state.revision };
           if (!saveProblem(next)) return;
           render();
@@ -4108,6 +4124,13 @@
   }
 
   function validateWorkflowConnections(diagram, edges, expanded) {
+    const updated = orderConnections(diagram, edges, expanded);
+    const issue = workflowIssue(updated);
+    if (issue) throw new Error(issue);
+    return updated;
+  }
+
+  function orderConnections(diagram, edges, expanded) {
     if (edges.some(edge => edge.to <= edge.from)) {
       const numbers = diagram.steps.map((_, index) => index + 1);
       const inbound = numbers.map(number => edges.filter(edge => edge.to === number).length);
@@ -4185,15 +4208,16 @@
     try {
       const updated = changeConnection(diagram, diagram.edges.indexOf(outgoing[0]), to, expanded);
       return { diagram: updated, reply: 'Updated the diagram: “' + fromName + '” now goes directly to “' + toName + '”.' };
-    } catch {
-      return { reply: 'That connection would leave a step disconnected or create a loop.' };
+    } catch (error) {
+      return { reply: error.message };
     }
   }
 
   async function send(answerMessage) {
     const inline = typeof answerMessage === 'string' && !!answerMessage;
     const message = inline ? answerMessage : promptField.value.trim();
-    if (!message || requesting) return;
+    if (requesting) return;
+    if (!message) { banner.textContent = 'Describe the need or ask a question.'; return; }
     const state = problemState();
     const expansion = currentExpansion(state);
     const displayed = expansion?.workflow ?? state.diagram;
@@ -4214,6 +4238,7 @@
     }
 
     const previous = diagnosticState;
+    const viewKey = promptView?.key;
     requesting = true;
     const pending = promptField.value;
     if (!inline) promptField.value = '';
@@ -4223,17 +4248,15 @@
     let saved = false;
     let problemSituation;
     try {
-      const response = await fetch('/api/diagnostic', {
+      const result = await askAthena({
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Athena-Access-Code': accessField.value },
         body: JSON.stringify({ phase: 'workflow', message, context: {
           brief: state.brief || message, turns: state.turns ?? [], diagram: state.diagram, evaluation: state.evaluation
         } })
       });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error || 'Athena could not complete the request.');
-      if (typeof result.reply !== 'string' || !result.reply.trim()) throw new Error('Athena returned an empty response.');
       const diagram = result.workflow ? validateDiagram(result.workflow) : null;
+      if (diagram && workflowIssue(diagram)) throw new Error(workflowIssue(diagram) + ' No changes were made. Please retry.');
       const changed = diagram && JSON.stringify(diagram) !== JSON.stringify(state.diagram);
       if (previous !== diagnosticState || problemState() !== state) throw new Error('The workflow changed. Please review it and retry.');
       if (inline && !changed) throw new Error(result.reply + ' No workflow changes were applied. Your answers are still here.');
@@ -4241,15 +4264,26 @@
         ...(changed ? { diagram, revision: state.revision + 1, confirmedRevision: null } : {}),
         turns: [...(state.turns ?? []), { speaker: 'You', message }, { speaker: 'Athena', message: result.reply }] };
       saved = saveProblem(problemSituation, previous);
-      if (saved) banner.textContent = '';
+      if (saved) {
+        banner.textContent = '';
+        // The diagram header can be off-screen. Also show the reply next to Send.
+        responses.set(viewKey, result.reply);
+      }
     } catch (error) {
       banner.textContent = error.message;
     } finally {
       requesting = false;
-      if (!saved) promptField.value = pending;
+      if (!saved && !inline) {
+        if (promptView?.key === viewKey) promptField.value = pending;
+        else if (!inputDrafts.get(viewKey)) inputDrafts.set(viewKey, pending);
+      }
       promptField.readOnly = false;
       byId('diagnostic-send').disabled = false;
       render();
+      if (!inline && promptView?.key === viewKey) {
+        const notice = saved ? byId('view-answer') : banner;
+        notice.scrollIntoView({ block: 'nearest' });
+      }
       if (inline && problemState() === (saved ? problemSituation : state)) {
         const feedback = document.querySelector('.workflow-decisions [role="status"]');
         if (feedback) {

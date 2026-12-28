@@ -347,7 +347,7 @@ dialog.version-log{width:min(720px,95vw)}
 <button class="primary" id="diagnostic-send">Send to Athena</button>
 </form>
 <p id="view-answer" role="status"></p>
-<p id="diagnostic-status" role="status"></p>
+<p id="diagnostic-status" role="status" aria-atomic="true"></p>
 <section id="workflow-tasks" aria-labelledby="workflow-tasks-title" hidden>
 <h3 id="workflow-tasks-title">BA tasks</h3>
 <ol id="workflow-task-list" class="sidebar-task-list" aria-live="polite"></ol>
@@ -603,13 +603,13 @@ render();
 <button type="button" class="primary" id="handover-download">Download ZIP</button>
 </form>
 </dialog>
-<script src="diagnostic-ui.js?v=reporting"></script>
+<script src="diagnostic-ui.js?v=visible-replies-1"></script>
 <script src="project-storage.js?v=categories1"></script>
 <script src="capability-canvas.js?v=capability-links-1"></script>
 <script src="work-tickets.js?v=review1"></script>
 <script src="report-models.js?v=review1"></script>
 <script src="reporting.js?v=prompt1"></script>
-<script src="workflow-discovery.js?v=designModels1"></script>
+<script type="module" src="workflow-discovery.js?v=workflow-check-1"></script>
 <script src="handover.js?v=panels1"></script>
 
 </body>
