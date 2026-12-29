@@ -33,8 +33,10 @@ function activeProject() {
   return workspace.projects[workspace.active];
 }
 
-function putProject(project, active = workspace.active) {
-  const next = { active, projects: { ...workspace.projects, [project.id]: project } };
+function putProject(project, active = workspace.active, recovery = null) {
+  const next = { ...workspace, active, projects: { ...workspace.projects, [project.id]: project } };
+  // Store the browser snapshot and the switch together or neither (e.g. storage full).
+  if (recovery) next.recoveries = [...(workspace.recoveries ?? []), recovery];
   localStorage.setItem(projectsKey, JSON.stringify(next));
   workspace = next;
 }
@@ -310,20 +312,89 @@ function chooseExistingProject(local, existing) {
   });
 }
 
+function renderRecoveries() {
+  const copies = workspace.recoveries ?? [];
+  byId('project-recovery').hidden = !copies.length;
+  const list = byId('recovery-downloads');
+  list.replaceChildren();
+  for (const copy of [...copies].reverse()) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = copy.data.name + ' · ' + new Date(copy.at).toLocaleString();
+    button.addEventListener('click', () => {
+      const link = document.createElement('a');
+      link.download = projectFilename;
+      link.href = URL.createObjectURL(new Blob([JSON.stringify(copy.data, null, 2)], { type: 'application/json' }));
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+    });
+    list.append(button);
+  }
+}
+
+function chooseProjectCopy(known, existing, handle) {
+  const dialog = byId('project-conflict');
+  byId('conflict-description').textContent = 'The copy of “' + known.name +
+    '” in this browser differs from “' + existing.name + '” in the folder “' +
+    handle.name + '”. Open the browser copy to work separately and save it to an empty folder.';
+  dialog.returnValue = 'cancel';
+  return new Promise(resolve => {
+    dialog.addEventListener('close', () => resolve(dialog.returnValue), { once: true });
+    dialog.showModal();
+  });
+}
+
 async function openFolderProject(handle, existing) {
   const known = workspace.projects[existing.id];
-  if (known && known.folder?.syncedRevision !== known.revision && known.revision !== existing.revision) {
-    throw new Error('This project has newer browser changes. Its folder copy was left untouched.');
+  const conflict = known && known.folder?.syncedRevision !== known.revision && known.revision !== existing.revision;
+  let choice = 'folder';
+  if (conflict) {
+    choice = await chooseProjectCopy(known, existing, handle);
+    if (choice !== 'folder' && choice !== 'browser') {
+      storageMessage.textContent = 'Opening cancelled. Still working on ' + activeProject().name + '.';
+      return;
+    }
+    const latest = await readFolderProject(handle);
+    if (!latest || latest.id !== existing.id || latest.revision !== existing.revision ||
+        workspace.projects[existing.id].revision !== known.revision) {
+      throw new Error('The project changed while you were choosing. Open it again.');
+    }
+    existing = latest;
   }
-  await folderRecord(existing.id, handle);
-  putProject({ ...existing, folder: { name: handle.name, syncedRevision: existing.revision } }, existing.id);
-  folderHandle = handle;
-  newProjectDraft = null;
+
+  // A browser-only copy must not inherit an automatic writer for the other version.
+  const browserOnly = choice === 'browser';
+  const project = browserOnly ? { ...known, folder: null }
+    : { ...existing, folder: { name: handle.name, syncedRevision: existing.revision } };
+  const recovery = conflict && !browserOnly ? { at: Date.now(), data: documentFor(known) } : null;
+  const previous = workspace;
+  const previousHandle = folderHandle;
+  const previousDraft = newProjectDraft;
+  try {
+    putProject(project, project.id, recovery);
+    folderHandle = browserOnly ? null : handle;
+    newProjectDraft = null;
+    reflectProject();
+    if (!browserOnly) await folderRecord(project.id, handle);
+  } catch (error) {
+    if (workspace !== previous) {
+      workspace = previous;
+      folderHandle = previousHandle;
+      newProjectDraft = previousDraft;
+      localStorage.setItem(projectsKey, JSON.stringify(previous));
+      reflectProject();
+    }
+    if (error.name === 'QuotaExceededError') throw new Error('Not enough browser space to keep both copies. Nothing was replaced.');
+    throw error;
+  }
   promptField.value = '';
   banner.textContent = '';
   saveMessage.textContent = '';
-  reflectProject();
-  storageMessage.textContent = 'Opened ' + existing.name + '.';
+  renderRecoveries();
+  storageMessage.textContent = browserOnly
+    ? 'Opened ' + project.name + ' in this browser only. Choose an empty folder to save it separately.'
+    : 'Opened ' + project.name + ' from ' + handle.name + '.' +
+      (recovery ? ' The browser copy is in Recovery copies.' : '');
 }
 
 async function chooseFolder(openOnly = false) {
@@ -336,9 +407,11 @@ async function chooseFolder(openOnly = false) {
     return;
   }
 
+  storageMessage.textContent = '';
   choosing = true;
   browseButton.disabled = true;
   let continueSync = false;
+  let warning = '';
   try {
     const handle = await window.showDirectoryPicker({ id: 'athena-project-folder', mode: 'readwrite' });
     if (newProjectDraft && !openOnly) {
@@ -356,6 +429,15 @@ async function chooseFolder(openOnly = false) {
 
     const local = activeProject();
     const existing = await readFolderProject(handle);
+    // Draft capture runs with autosave paused. Flush only the outgoing project,
+    // never the selected copy, before replacing the active state.
+    if (local.folder && local.folder.syncedRevision !== local.revision && existing?.id !== local.id) {
+      try {
+        await syncProject();
+      } catch {
+        warning = 'Changes to “' + local.name + '” are saved only in this browser. Folder sync failed.';
+      }
+    }
     if (openOnly) {
       if (!existing) throw new Error('This folder does not contain an Athena project. Select the folder that contains athena-project.json.');
       await openFolderProject(handle, existing);
@@ -392,10 +474,12 @@ async function chooseFolder(openOnly = false) {
       storageMessage.textContent = error.name === 'SecurityError' || error.name === 'NotAllowedError'
         ? 'Chrome did not grant access to that location. Choose a writable folder and allow access.'
         : error.message;
+      storageMessage.textContent += ' Still working on ' + activeProject().name + '.';
     }
   } finally {
     choosing = false;
     browseButton.disabled = false;
+    if (warning) storageMessage.textContent += ' ' + warning;
     if (continueSync) syncProject();
   }
 }
@@ -497,6 +581,8 @@ byId('new-project').addEventListener('click', () => {
 byId('open-settings').addEventListener('click', () => {
   projectName.value = activeProject().name;
   renderLocation();
+  storageMessage.textContent = '';
+  renderRecoveries();
   settings.showModal();
 });
 byId('close-settings').addEventListener('click', () => {

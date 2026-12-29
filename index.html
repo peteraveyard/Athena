@@ -17,7 +17,7 @@
 .unplaced .cards{border-top:0;padding-top:0}
 @media(max-width:1000px){.model-layout{grid-template-columns:1fr}.editor{border-left:0;border-top:1px solid #e4e7ee}}
 .diagnostic{margin-bottom:18px;padding:22px 26px}.diagnostic-actions{display:flex;gap:8px;flex-wrap:wrap}.transcript{display:grid;gap:10px;max-height:18rem;overflow:auto;margin-bottom:14px}.transcript p{white-space:pre-wrap;overflow-wrap:anywhere}.diagnostic form:not([hidden])+form{border-top:1px solid #dce0eb;margin-top:18px;padding-top:14px}.diagnostic [role=status]{margin-top:12px}.root{overflow-wrap:anywhere}
-#settings,#folder-choice{width:min(540px,calc(100% - 32px));border:1px solid #dce0eb;border-radius:14px;padding:24px;color:#172239}#settings::backdrop,#folder-choice::backdrop{background:#17223988}#settings select{font:inherit;padding:9px;border:1px solid #aeb9cd;border-radius:6px;width:100%}#settings p{margin:0 0 14px}#settings details{margin:14px 0}#settings summary{cursor:pointer;margin-bottom:10px}#project-sync{padding:0 26px 10px}.storage-actions{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
+#settings,#project-conflict,#folder-choice{width:min(540px,calc(100% - 32px));border:1px solid #dce0eb;border-radius:14px;padding:24px;color:#172239}#settings::backdrop,#project-conflict::backdrop,#folder-choice::backdrop{background:#17223988}#settings select{font:inherit;padding:9px;border:1px solid #aeb9cd;border-radius:6px;width:100%}#settings p{margin:0 0 14px}#settings details{margin:14px 0}#settings summary{cursor:pointer;margin-bottom:10px}#project-sync{padding:0 26px 10px}.storage-actions{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
 .workspace-sidebar{min-width:0}
 .workspace-navigation{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:24px}
 .workspace-navigation a,.workspace-navigation button{width:auto}
@@ -358,6 +358,8 @@ dialog.version-log{width:min(720px,95vw)}
 .version-log p{margin:8px 0}
 .version-log .delta{border-left:3px solid #7250bd;padding-left:10px}
 .review-questions input[type=checkbox]{width:auto}
+#project-conflict p,#recovery-downloads button{overflow-wrap:anywhere}
+#storage-message:not(:empty){padding:10px 12px;background:#f0f3fb;border-radius:8px;color:#263552}
 </style>
 </head>
 <body>
@@ -607,7 +609,22 @@ render();
 <input id="storage-location" readonly aria-label="Project location">
 </div>
 <p id="storage-message" role="status"></p>
+<details id="project-recovery" hidden>
+<summary>Recovery copies</summary>
+<p>Download a copy as athena-project.json and put it in an empty folder to open it separately.</p>
+<div class="storage-actions" id="recovery-downloads"></div>
+</details>
 <div class="actions"><button id="close-settings" type="button">Close</button><button class="primary" type="submit">Save</button></div>
+</form>
+</dialog>
+<dialog id="project-conflict" aria-labelledby="conflict-title" aria-describedby="conflict-description">
+<h2 id="conflict-title">Which copy do you want to open?</h2>
+<p id="conflict-description"></p>
+<p>The folder file will stay as it is. If you open it, you can download the browser copy from Project → Recovery copies.</p>
+<form method="dialog" class="storage-actions">
+<button value="folder" class="primary">Open folder copy</button>
+<button value="browser">Open browser copy</button>
+<button value="cancel" autofocus>Cancel</button>
 </form>
 </dialog>
 <dialog id="folder-choice" aria-labelledby="folder-choice-title">
@@ -640,7 +657,7 @@ render();
 </form>
 </dialog>
 <script src="diagnostic-ui.js?v=conversation-1"></script>
-<script src="project-storage.js?v=categories1"></script>
+<script src="project-storage.js?v=project-open-2"></script>
 <script src="capability-canvas.js?v=capability-links-1"></script>
 <script src="work-tickets.js?v=review1"></script>
 <script src="report-models.js?v=review1"></script>
